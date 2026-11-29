@@ -109,7 +109,6 @@ export type SalesReportDocument = Document & {
   customer?: Customer;
   orderStatus: Status;
   paymentStatus: PaymentStatus;
-  hasDishProduct: boolean;
   orderCreatedAt: Date;
   orderType: "RETAIL" | "DINE_IN" | "TAKE_AWAY" | "DELIVERY";
 };

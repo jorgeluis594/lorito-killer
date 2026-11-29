@@ -88,8 +88,6 @@ export default async function OrderData({ order }: { order: Order }) {
                   "delete",
                 ),
                 orderStatus: order.status,
-                paymentStatus: order.paymentStatus,
-                hasDishProduct: order.hasDishProduct ?? false,
                 documentStatus: documentResponse.data.status,
                 orderCreatedAt: order.createdAt,
                 orderType: order.orderType,

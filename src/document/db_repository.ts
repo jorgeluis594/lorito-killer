@@ -400,11 +400,6 @@ export const getMany = async ({
           orderType: true,
           createdAt: true,
           payments: true,
-          orderItems: {
-            where: { quantity: { gt: 0 }, product: { productType: "DISH" } },
-            select: { id: true },
-            take: 1,
-          },
         },
       },
     },
@@ -445,7 +440,6 @@ export const getMany = async ({
         orderType: prismaDocument.order.orderType,
         paymentStatus:
           prismaDocument.order.paymentStatus.toLowerCase() as PaymentStatus,
-        hasDishProduct: prismaDocument.order.orderItems.length > 0,
       };
     },
   );

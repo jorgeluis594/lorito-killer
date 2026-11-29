@@ -78,21 +78,15 @@ describe("cancelOrder", () => {
     mocks.cancel.mockResolvedValue({ success: true, data: order });
   });
 
-  test.for([
-    { paymentStatus: "paid", hasDishProduct: true, expected: false },
-    { paymentStatus: "paid", hasDishProduct: false, expected: true },
-    { paymentStatus: "pending", hasDishProduct: true, expected: true },
-  ] as const)(
-    "$paymentStatus with dishes=$hasDishProduct: $expected",
-    async ({ paymentStatus, hasDishProduct, expected }) => {
+  test.for(["paid", "pending"] as const)(
+    "cancels a %s dine-in sale",
+    async (paymentStatus) => {
       mocks.findOrder.mockResolvedValue({
         success: true,
-        data: { ...order, paymentStatus, hasDishProduct },
+        data: { ...order, orderType: "DINE_IN", paymentStatus },
       });
-      expect((await cancelOrder("order-1", "Duplicada")).success).toBe(
-        expected,
-      );
-      expect(mocks.cancel).toHaveBeenCalledTimes(expected ? 1 : 0);
+      expect((await cancelOrder("order-1", "Duplicada")).success).toBe(true);
+      expect(mocks.cancel).toHaveBeenCalledTimes(1);
     },
   );
 
