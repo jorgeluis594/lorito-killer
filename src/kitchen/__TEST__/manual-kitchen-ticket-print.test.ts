@@ -43,10 +43,30 @@ describe("manual kitchen ticket printing", () => {
     });
   });
 
+  test("lets CASHIER print and read their own rounds like a waiter", async () => {
+    const create = vi.fn().mockResolvedValue({ success: true });
+    await printKitchenTicket({ ...input, role: "CASHIER" }, create);
+    expect(create).toHaveBeenCalledWith({
+      ...input,
+      role: "CASHIER",
+      isReprint: false,
+    });
+
+    const find = vi.fn().mockResolvedValue([]);
+    await getKitchenTickets(
+      { companyId: "company-1", userId: "cashier-1", role: "CASHIER" },
+      find,
+    );
+    expect(find).toHaveBeenLastCalledWith({
+      companyId: "company-1",
+      responsibleUserId: "cashier-1",
+    });
+  });
+
   test("rejects unauthorized roles before persistence", async () => {
     const create = vi.fn();
     expect(
-      await printKitchenTicket({ ...input, role: "CASHIER" }, create),
+      await printKitchenTicket({ ...input, role: "KITCHEN" }, create),
     ).toEqual({
       success: false,
       message: "No tienes permiso para imprimir comandas",

@@ -848,7 +848,7 @@ export async function getWaiters(
 ): Promise<response<Array<{ id: string; name: string | null }>>> {
   try {
     const waiters = await prisma().user.findMany({
-      where: { companyId, active: true, role: { in: ["WAITER", "ADMIN"] } },
+      where: { companyId, active: true, role: { in: ["WAITER", "CASHIER", "ADMIN"] } },
       select: { id: true, name: true },
     });
     return { success: true, data: waiters };

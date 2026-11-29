@@ -103,7 +103,7 @@ export const updateKitchenAction = protectedAction(
 );
 
 export const getKitchenTicketsAction = protectedAction(
-  { roles: ["ADMIN", "WAITER"] },
+  { roles: ["ADMIN", "WAITER", "CASHIER"] },
   async (user, orderId: string): Promise<response<KitchenTicketView[]>> => {
     const parsed = KitchenTicketOrderSchema.safeParse(orderId);
     if (!parsed.success) return { success: false, message: "Pedido inválido" };
@@ -115,7 +115,7 @@ export const getKitchenTicketsAction = protectedAction(
 );
 
 export const getKitchenTicketsRequiringAction = protectedAction(
-  { roles: ["ADMIN", "WAITER"] },
+  { roles: ["ADMIN", "WAITER", "CASHIER"] },
   (user): Promise<response<KitchenTicketView[]>> =>
     getKitchenTickets(
       {
@@ -174,11 +174,11 @@ async function requestManualPrint(
 }
 
 export const printKitchenTicketAction = protectedAction(
-  { roles: ["ADMIN", "WAITER"] },
+  { roles: ["ADMIN", "WAITER", "CASHIER"] },
   (user, input: unknown) => requestManualPrint(user, input, false),
 );
 
 export const reprintKitchenTicketAction = protectedAction(
-  { roles: ["ADMIN", "WAITER"] },
+  { roles: ["ADMIN", "WAITER", "CASHIER"] },
   (user, input: unknown) => requestManualPrint(user, input, true),
 );

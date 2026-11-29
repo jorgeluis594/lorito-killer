@@ -16,7 +16,11 @@ export async function printKitchenTicket(
     input: ManualPrintInput & { isReprint: false },
   ) => Promise<response<ManualPrintJob>>,
 ) {
-  if (input.role !== "ADMIN" && input.role !== "WAITER")
+  if (
+    input.role !== "ADMIN" &&
+    input.role !== "WAITER" &&
+    input.role !== "CASHIER"
+  )
     return {
       success: false as const,
       message: "No tienes permiso para imprimir comandas",

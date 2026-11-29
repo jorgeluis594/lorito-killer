@@ -17,7 +17,11 @@ export async function getKitchenTickets(
     responsibleUserId?: string;
   }) => Promise<KitchenTicketView[]>,
 ): Promise<response<KitchenTicketView[]>> {
-  if (input.role !== "ADMIN" && input.role !== "WAITER")
+  if (
+    input.role !== "ADMIN" &&
+    input.role !== "WAITER" &&
+    input.role !== "CASHIER"
+  )
     return { success: false, message: "No tienes permiso para ver comandas" };
   return {
     success: true,
@@ -25,7 +29,7 @@ export async function getKitchenTickets(
       companyId: input.companyId,
       ...(input.orderId ? { orderId: input.orderId } : {}),
       ...(input.requiresActionOnly ? { requiresActionOnly: true } : {}),
-      responsibleUserId: input.role === "WAITER" ? input.userId : undefined,
+      responsibleUserId: input.role === "ADMIN" ? undefined : input.userId,
     }),
   };
 }

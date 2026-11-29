@@ -49,7 +49,8 @@ export function KitchenAttentionPanel({
   userId: string;
   role: UserRole;
 }) {
-  const canReadTickets = role === "ADMIN" || role === "WAITER";
+  const canReadTickets =
+    role === "ADMIN" || role === "WAITER" || role === "CASHIER";
   const realtime = useRealtime<KitchenEvents>("kitchen");
   const alertRealtime = useRealtime<KitchenAlertEvents>(
     role === "ADMIN" ? "kitchen-admin" : `kitchen-user-${userId}`,
