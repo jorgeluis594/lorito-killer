@@ -10,6 +10,11 @@ import gatewayCreator from "@/document/factpro/gateway";
 import { getSession } from "@/lib/auth";
 import { getBillingCredentialsFor } from "@/document/db_repository";
 import { log } from "@/lib/log";
+import { protectedAction } from "@/authorization/server";
+import {
+  lookupCustomerDocument,
+  type CustomerLookupInput,
+} from "@/customer/use-cases/lookup-customer-document";
 
 export const createCustomer = async (
   customer: Customer,
@@ -78,3 +83,36 @@ export const searchCustomer = async (
 
   return response;
 };
+
+export const lookupCustomerDocumentAction = protectedAction(
+  { roles: ["ADMIN", "WAITER", "CASHIER"] },
+  async (user, input: CustomerLookupInput) => {
+    if (input?.documentType !== "DNI" && input?.documentType !== "RUC") {
+      return { success: false, message: "Tipo de documento no válido." };
+    }
+    const credentials = await getBillingCredentialsFor(user.companyId);
+    if (!credentials.success) return credentials;
+    const { fetchCustomerByRuc, fetchCustomerByDNI } = gatewayCreator({
+      customerSearchToken: credentials.data.customerSearchToken,
+    });
+    const result = await lookupCustomerDocument(
+      {
+        documentType: input.documentType,
+        documentNumber: String(input.documentNumber ?? ""),
+      },
+      {
+        findLocal: (documentNumber) =>
+          findByDocumentNumber(user.companyId, documentNumber),
+        fetchByRuc: fetchCustomerByRuc,
+        fetchByDni: fetchCustomerByDNI,
+      },
+    );
+    if (!result.success) {
+      log.info("customer_document_lookup_not_found", {
+        companyId: user.companyId,
+        documentType: input.documentType,
+      });
+    }
+    return result;
+  },
+);

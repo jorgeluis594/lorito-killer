@@ -9,6 +9,7 @@ vi.mock("@/shared/components/ui/use-toast", () => ({
 }));
 vi.mock("../payment-actions", () => ({}));
 vi.mock("../actions", () => ({}));
+vi.mock("@/customer/actions", () => ({}));
 vi.mock("../components/table-realtime-listener", () => ({
   TableRealtimeListener: () => null,
 }));
@@ -77,4 +78,36 @@ test("delivery and takeaway never show the pre-bill button", () => {
 
 test("an account without items does not show the pre-bill button", () => {
   expect(render({ items: [] })).not.toContain("Imprimir precuenta");
+});
+
+test("an invoice offers looking up the RUC data", () => {
+  const html = render({
+    receipt: {
+      documentType: "invoice",
+      customer: {
+        documentType: "RUC",
+        documentNumber: "",
+        legalName: "",
+        address: "",
+      },
+    },
+    documents: ["ticket", "receipt", "invoice"],
+  } as Partial<TablePaymentData>);
+  expect(html).toContain("Buscar datos del documento");
+});
+
+test("a foreign ID card does not offer the lookup", () => {
+  const html = render({
+    receipt: {
+      documentType: "receipt",
+      customer: {
+        documentType: "CARNET_EXTRANJERIA",
+        documentNumber: "",
+        legalName: "",
+        address: "",
+      },
+    },
+    documents: ["ticket", "receipt"],
+  } as Partial<TablePaymentData>);
+  expect(html).not.toContain("Buscar datos del documento");
 });

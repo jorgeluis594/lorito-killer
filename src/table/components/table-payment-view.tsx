@@ -14,6 +14,7 @@ import {
   Banknote,
   Layers,
   Printer,
+  Search,
 } from "lucide-react";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -45,6 +46,7 @@ import {
   printPreBillAction,
 } from "../actions";
 import { TableRealtimeListener } from "./table-realtime-listener";
+import { lookupCustomerDocumentAction } from "@/customer/actions";
 
 const labels: Record<string, string> = {
   debit_card: "Tarjeta de débito",
@@ -65,6 +67,9 @@ const emptyCustomer = {
   legalName: "",
   address: "",
 };
+const lookupFormats = { DNI: /^\d{8}$/, RUC: /^\d{11}$/ } as const;
+const isLookupType = (type: string): type is keyof typeof lookupFormats =>
+  type === "DNI" || type === "RUC";
 const channelOf = (kind: TablePaymentData["kind"]): ServiceChannel =>
   kind === "table" ? "TABLE" : kind === "delivery" ? "DELIVERY" : "TAKE_AWAY";
 
@@ -89,6 +94,11 @@ export function TablePaymentView({
   const [includeCustomer, setIncludeCustomer] = useState(
     !!initialData.receipt.customer,
   );
+  const [lookup, setLookup] = useState<{
+    state: "idle" | "loading" | "error";
+    message: string;
+  }>({ state: "idle", message: "" });
+  const lookupSeq = useRef(0);
   const [method, setMethod] = useState<TablePaymentInput["method"] | "">("");
   const [cashReceived, setCashReceived] = useState("");
   const [contributions, setContributions] = useState({
@@ -206,6 +216,58 @@ export function TablePaymentView({
     if (step === "review") accountHeading.current?.focus();
     else paymentHeading.current?.focus();
   }, [step]);
+
+  function cancelLookup() {
+    lookupSeq.current += 1;
+    setLookup({ state: "idle", message: "" });
+  }
+
+  async function lookupDocument(documentType: string, rawNumber: string) {
+    if (!isLookupType(documentType)) return;
+    const documentNumber = rawNumber.trim();
+    if (!lookupFormats[documentType].test(documentNumber)) {
+      setLookup({
+        state: "error",
+        message:
+          documentType === "RUC"
+            ? "El RUC debe tener 11 dígitos."
+            : "El DNI debe tener 8 dígitos.",
+      });
+      return;
+    }
+    const seq = ++lookupSeq.current;
+    setLookup({ state: "loading", message: "Buscando datos del cliente…" });
+    try {
+      const response = await lookupCustomerDocumentAction({
+        documentType,
+        documentNumber,
+      });
+      if (seq !== lookupSeq.current) return;
+      if (!response.success) {
+        setLookup({ state: "error", message: response.message });
+        return;
+      }
+      setCustomer((current) =>
+        current.documentType === documentType &&
+        current.documentNumber.trim() === documentNumber
+          ? {
+              ...current,
+              legalName: response.data.legalName,
+              address: response.data.address || current.address,
+            }
+          : current,
+      );
+      setFieldErrors(({ "customer.legalName": _n, ...rest }) => rest);
+      setLookup({ state: "idle", message: "" });
+    } catch {
+      if (seq !== lookupSeq.current) return;
+      setLookup({
+        state: "error",
+        message:
+          "No se pudo consultar el documento. Ingresa los datos manualmente.",
+      });
+    }
+  }
 
   function receiptValue(): TableReceiptInput {
     return {
@@ -653,13 +715,14 @@ export function TablePaymentView({
                       <select
                         id="customer-type"
                         value={customer.documentType}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          cancelLookup();
                           setCustomer({
                             ...customer,
                             documentType: event.target
                               .value as typeof customer.documentType,
-                          })
-                        }
+                          });
+                        }}
                         className="min-h-11 rounded-lg border border-input bg-background px-3 text-base"
                       >
                         <option value="DNI">DNI</option>
@@ -694,40 +757,95 @@ export function TablePaymentView({
                   ).map(([key, label]) => (
                     <div key={key} className="flex flex-col gap-2">
                       <Label htmlFor={`customer-${key}`}>{label}</Label>
-                      <Input
-                        id={`customer-${key}`}
-                        className="scroll-mt-6 text-base"
-                        value={customer[key]}
-                        inputMode={
-                          key === "documentNumber" &&
-                          customer.documentType !== "CARNET_EXTRANJERIA"
-                            ? "numeric"
-                            : "text"
-                        }
-                        maxLength={
-                          key === "documentNumber"
-                            ? customer.documentType === "DNI"
-                              ? 8
-                              : customer.documentType === "RUC"
-                                ? 11
-                                : 15
-                            : key === "legalName"
-                              ? 200
-                              : 300
-                        }
-                        onChange={(event) =>
-                          setCustomer({
-                            ...customer,
-                            [key]: event.target.value,
-                          })
-                        }
-                        aria-invalid={!!fieldErrors[`customer.${key}`]}
-                        aria-describedby={
-                          fieldErrors[`customer.${key}`]
-                            ? `error-${key}`
-                            : undefined
-                        }
-                      />
+                      <div className="flex gap-2">
+                        <Input
+                          id={`customer-${key}`}
+                          className="scroll-mt-6 text-base"
+                          value={customer[key]}
+                          inputMode={
+                            key === "documentNumber" &&
+                            customer.documentType !== "CARNET_EXTRANJERIA"
+                              ? "numeric"
+                              : "text"
+                          }
+                          maxLength={
+                            key === "documentNumber"
+                              ? customer.documentType === "DNI"
+                                ? 8
+                                : customer.documentType === "RUC"
+                                  ? 11
+                                  : 15
+                              : key === "legalName"
+                                ? 200
+                                : 300
+                          }
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setCustomer({
+                              ...customer,
+                              [key]: value,
+                            });
+                            if (key !== "documentNumber") return;
+                            const type = customer.documentType;
+                            if (
+                              isLookupType(type) &&
+                              lookupFormats[type].test(value.trim())
+                            )
+                              void lookupDocument(type, value);
+                            else cancelLookup();
+                          }}
+                          aria-invalid={!!fieldErrors[`customer.${key}`]}
+                          aria-describedby={
+                            [
+                              fieldErrors[`customer.${key}`]
+                                ? `error-${key}`
+                                : "",
+                              key === "documentNumber" && lookup.message
+                                ? "customer-lookup-status"
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ") || undefined
+                          }
+                        />
+                        {key === "documentNumber" &&
+                        isLookupType(customer.documentType) ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="size-11 shrink-0"
+                            aria-label="Buscar datos del documento"
+                            disabled={lookup.state === "loading"}
+                            onClick={() =>
+                              void lookupDocument(
+                                customer.documentType,
+                                customer.documentNumber,
+                              )
+                            }
+                          >
+                            {lookup.state === "loading" ? (
+                              <Loader2 className="size-4 animate-spin" />
+                            ) : (
+                              <Search className="size-4" />
+                            )}
+                          </Button>
+                        ) : null}
+                      </div>
+                      {key === "documentNumber" && lookup.message ? (
+                        <p
+                          id="customer-lookup-status"
+                          role="status"
+                          className={cn(
+                            "text-sm",
+                            lookup.state === "error"
+                              ? "text-destructive"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {lookup.message}
+                        </p>
+                      ) : null}
                       {fieldErrors[`customer.${key}`] ? (
                         <p
                           id={`error-${key}`}
