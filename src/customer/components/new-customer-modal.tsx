@@ -188,7 +188,7 @@ export default function NewCustomerModal() {
     const documentNumberSearch = form.getValues("documentNumber");
     const res = await searchCustomer(
       String(documentNumberSearch),
-      order.documentType,
+      selectedDocumentType,
     );
     if (res.success) {
       if (res.data._branch === "BusinessCustomer") {
@@ -284,15 +284,15 @@ export default function NewCustomerModal() {
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          {order.documentType === "receipt" ||
-                          order.documentType === "ticket" ? (
+                          {order.documentType !== "invoice" && (
                             <>
                               <SelectItem value={DNI}>DNI</SelectItem>
                               <SelectItem value={CARNET_EXTRANJERIA}>
                                 Carnet de extranjería
                               </SelectItem>
                             </>
-                          ) : (
+                          )}
+                          {order.documentType !== "ticket" && (
                             <SelectItem value={RUC}>RUC</SelectItem>
                           )}
                         </SelectContent>
@@ -308,10 +308,9 @@ export default function NewCustomerModal() {
                 render={({field}) => (
                   <FormItem>
                     <FormLabel>
-                      {order.documentType === "ticket" ||
-                      order.documentType === "receipt"
-                        ? "Nombre"
-                        : "Razón Social"}
+                      {selectedDocumentType === RUC
+                        ? "Razón Social"
+                        : "Nombre"}
                     </FormLabel>
                     <FormControl>
                       <Input autoComplete="off" {...field} />
