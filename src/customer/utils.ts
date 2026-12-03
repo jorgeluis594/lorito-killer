@@ -1,5 +1,4 @@
 import { BusinessCustomer, Customer, NaturalCustomer } from "./types";
-import type { DocumentType } from "@/document/types";
 
 export function isBusinessCustomer(
   customer: Customer,
@@ -19,18 +18,4 @@ export function fullName(customer: Customer): string {
   } else {
     return customer.fullName;
   }
-}
-
-/**
- * Which customers each sales document accepts: an invoice needs a company
- * (RUC), a receipt accepts a person or a company, and a ticket only a person.
- */
-export function customerAllowedForDocument(
-  customer: Customer,
-  documentType: DocumentType,
-): boolean {
-  if (documentType === "receipt") return true;
-  return documentType === "invoice"
-    ? isBusinessCustomer(customer)
-    : isNaturalCustomer(customer);
 }

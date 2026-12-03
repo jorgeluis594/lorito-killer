@@ -23,7 +23,6 @@ import { findProduct } from "@/product/api_repository";
 
 import { mul, plus, sub } from "@/lib/utils";
 import { Customer } from "@/customer/types";
-import { customerAllowedForDocument } from "@/customer/utils";
 import { DocumentType } from "@/document/types";
 import calculateDiscount from "@/order/use-cases/calculate_discount";
 import { log } from "@/lib/log";
@@ -241,6 +240,19 @@ export const useOrderFormActions = (): Actions => {
     });
   };
 
+  function needsRemoveCustomer(
+    previousDocumentType: string,
+    newDocumentType: string,
+  ): boolean {
+    return (
+      ((previousDocumentType === "receipt" ||
+        previousDocumentType === "ticket") &&
+        newDocumentType === "invoice") ||
+      (previousDocumentType === "invoice" &&
+        (newDocumentType === "receipt" || newDocumentType === "ticket"))
+    );
+  }
+
   const setDocumentType = (newDocumentType: DocumentType) => {
     const { order } = orderFormStoreContext.getState();
     console.log(
@@ -250,10 +262,7 @@ export const useOrderFormActions = (): Actions => {
       newDocumentType,
     );
 
-    if (
-      order.customer &&
-      !customerAllowedForDocument(order.customer, newDocumentType)
-    ) {
+    if (needsRemoveCustomer(order.documentType, newDocumentType)) {
       orderFormStoreContext.setState(() => {
         return {
           order: {
