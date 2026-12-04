@@ -3,6 +3,7 @@
 import {OpenCashShift, ClosedCashShift, Expense, GrossProfit} from "@/cash-shift/types";
 import cashShiftCreator from "@/cash-shift/use-cases/cash-shift-creator";
 import * as repository from "@/cash-shift/db_repository";
+import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
 import { response } from "@/lib/types";
 import { protectedAction } from "@/authorization/server";
 import { requireFeature } from "@/feature-flags/server";
@@ -34,17 +35,14 @@ export const createCashShift = protectedAction(
   },
 );
 
-// Caja abierta de la empresa del usuario; nunca se confía en la del cliente.
-const findCompanyOpenCashShift = async (
-  companyId: string,
+// Solo se opera sobre la caja de trabajo del usuario (en restaurantes, la de
+// la empresa; en el resto, la suya); nunca se confía en la caja del cliente.
+const findOwnWorkingCashShift = async (
+  user: { id: string; companyId: string },
   cashShiftId: string,
 ): Promise<response<OpenCashShift>> => {
-  const found = await repository.findCashShift<OpenCashShift>(cashShiftId);
-  if (
-    !found.success ||
-    found.data.companyId !== companyId ||
-    found.data.status !== "open"
-  ) {
+  const found = await findWorkingCashShift(user);
+  if (!found.success || found.data.id !== cashShiftId) {
     return { success: false, message: "No se encontró la caja abierta" };
   }
   return found;
@@ -57,7 +55,7 @@ export const closeCashShift = protectedAction(
     cashShiftId: string,
     finalAmount: number,
   ): Promise<response<ClosedCashShift>> => {
-    const found = await findCompanyOpenCashShift(user.companyId, cashShiftId);
+    const found = await findOwnWorkingCashShift(user, cashShiftId);
     if (!found.success) return found;
 
     const closedCashShift: ClosedCashShift = {
@@ -82,10 +80,7 @@ export const closeCashShift = protectedAction(
 export const addExpense = protectedAction(
   { resource: "cash_shifts", action: "update" },
   async (user, expense: Expense): Promise<response<Expense>> => {
-    const found = await findCompanyOpenCashShift(
-      user.companyId,
-      expense.cashShiftId,
-    );
+    const found = await findOwnWorkingCashShift(user, expense.cashShiftId);
     if (!found.success) return found;
 
     return await repository.addExpense(expense);

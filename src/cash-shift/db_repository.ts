@@ -153,7 +153,8 @@ const findLastOpenCashShift = async (
 ): Promise<response<OpenCashShift>> => {
   const cashShift = await prisma().cashShift.findFirst({
     where: { ...where, status: "OPEN" },
-    orderBy: { openedAt: "desc" },
+    // Mismo orden que el cobro de mesas, para elegir siempre la misma caja.
+    orderBy: [{ openedAt: "desc" }, { id: "asc" }],
     include: { orders: true, payments: true, expenses: true },
   });
 

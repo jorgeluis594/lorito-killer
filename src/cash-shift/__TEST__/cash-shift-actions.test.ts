@@ -4,7 +4,7 @@ import type { OpenCashShift } from "@/cash-shift/types";
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   cashShiftCreator: vi.fn(),
-  findCashShift: vi.fn(),
+  findWorkingCashShift: vi.fn(),
   saveCashShift: vi.fn(),
   addExpense: vi.fn(),
 }));
@@ -14,10 +14,12 @@ vi.mock("@/cash-shift/use-cases/cash-shift-creator", () => ({
   default: mocks.cashShiftCreator,
 }));
 vi.mock("@/cash-shift/db_repository", () => ({
-  findCashShift: mocks.findCashShift,
   saveCashShift: mocks.saveCashShift,
   addExpense: mocks.addExpense,
   findOrderItems: vi.fn(),
+}));
+vi.mock("@/cash-shift/use-cases/find-working-cash-shift", () => ({
+  findWorkingCashShift: mocks.findWorkingCashShift,
 }));
 vi.mock("@/delivery/db_repository", () => ({
   listUnpaidFulfillmentOrders: vi.fn(),
@@ -42,9 +44,9 @@ const sessionAs = (role: string) =>
     },
   });
 
-const openShift = (companyId = "company-1") =>
+const openShift = (id = "shift-1", companyId = "company-1") =>
   ({
-    id: "shift-1",
+    id,
     userId: "cashier-1",
     companyId,
     userName: "Rosmery",
@@ -126,11 +128,24 @@ describe("closeCashShift", () => {
     expect(mocks.saveCashShift).not.toHaveBeenCalled();
   });
 
-  test("rechaza cerrar una caja de otra empresa", async () => {
+  test("rechaza cerrar otra caja de su empresa que no es su caja de trabajo", async () => {
     sessionAs("CASHIER");
-    mocks.findCashShift.mockResolvedValue({
+    mocks.findWorkingCashShift.mockResolvedValue({
       success: true,
-      data: openShift("company-2"),
+      data: openShift("shift-1"),
+    });
+
+    const result = await closeCashShift("shift-2", 0);
+
+    expect(result.success).toBe(false);
+    expect(mocks.saveCashShift).not.toHaveBeenCalled();
+  });
+
+  test("rechaza cerrar si el usuario no tiene caja de trabajo abierta", async () => {
+    sessionAs("CASHIER");
+    mocks.findWorkingCashShift.mockResolvedValue({
+      success: false,
+      message: "No se encontró ninguna caja abierta",
     });
 
     const result = await closeCashShift("shift-1", 0);
@@ -139,13 +154,19 @@ describe("closeCashShift", () => {
     expect(mocks.saveCashShift).not.toHaveBeenCalled();
   });
 
-  test("cierra la caja abierta de su empresa con el monto final", async () => {
+  test("cierra su caja de trabajo con el monto final", async () => {
     sessionAs("ADMIN");
-    mocks.findCashShift.mockResolvedValue({ success: true, data: openShift() });
+    mocks.findWorkingCashShift.mockResolvedValue({
+      success: true,
+      data: openShift(),
+    });
 
     const result = await closeCashShift("shift-1", 120);
 
     expect(result.success).toBe(true);
+    expect(mocks.findWorkingCashShift).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "admin-1", companyId: "company-1" }),
+    );
     expect(mocks.saveCashShift).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "shift-1",
@@ -169,11 +190,11 @@ describe("addExpense", () => {
     expect(mocks.addExpense).not.toHaveBeenCalled();
   });
 
-  test("rechaza registrar un gasto en una caja de otra empresa", async () => {
+  test("rechaza registrar un gasto en otra caja de su empresa que no es su caja de trabajo", async () => {
     sessionAs("CASHIER");
-    mocks.findCashShift.mockResolvedValue({
+    mocks.findWorkingCashShift.mockResolvedValue({
       success: true,
-      data: openShift("company-2"),
+      data: openShift("shift-2"),
     });
 
     const result = await addExpense(expense);
@@ -182,9 +203,12 @@ describe("addExpense", () => {
     expect(mocks.addExpense).not.toHaveBeenCalled();
   });
 
-  test("registra el gasto en la caja abierta de su empresa", async () => {
+  test("registra el gasto en su caja de trabajo", async () => {
     sessionAs("CASHIER");
-    mocks.findCashShift.mockResolvedValue({ success: true, data: openShift() });
+    mocks.findWorkingCashShift.mockResolvedValue({
+      success: true,
+      data: openShift(),
+    });
 
     const result = await addExpense(expense);
 

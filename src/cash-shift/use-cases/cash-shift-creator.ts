@@ -1,5 +1,3 @@
-"use server";
-
 import { OpenCashShift } from "@/cash-shift/types";
 import { createCashShift } from "@/cash-shift/db_repository";
 import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
