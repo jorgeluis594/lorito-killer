@@ -36,21 +36,25 @@ import {
 import { createUser } from "@/user/actions";
 import { useUserSession } from "@/lib/use-user-session";
 import { useToast } from "@/shared/components/ui/use-toast";
-import { USER_ROLES, ROLE_LABELS } from "@/authorization/types";
+import { ROLE_LABELS } from "@/authorization/types";
 import type { UserRole } from "@/authorization/types";
-import { useFeatureEnabled } from "@/feature-flags/client";
-
-const RESTAURANT_ROLES: UserRole[] = ["WAITER", "KITCHEN", "BARTENDER"];
-const SETTINGS_ONLY_ROLES: UserRole[] = ["SELLER"];
+import { COMPANY_USER_ROLES } from "@/user/schemas/update-company-user-schema";
+import { useAssignableRoles } from "@/user/components/use-assignable-roles";
+import { useRouter } from "next/navigation";
 
 const userFormSchema = z
   .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, { message: "Ingresa el nombre" })
+      .max(100, { message: "El nombre no puede superar 100 caracteres" }),
     email: z.string().email({ message: "Ingrese un email valido" }),
     password: z
       .string()
       .min(6, { message: "La contrasena debe tener al menos 6 caracteres" }),
     repeatPassword: z.string(),
-    role: z.enum(USER_ROLES, {
+    role: z.enum(COMPANY_USER_ROLES, {
       required_error: "Selecciona un rol",
     }),
   })
@@ -66,15 +70,12 @@ export default function NewUserModal() {
   const [loading, setLoading] = useState<boolean>(false);
   const { toast } = useToast();
   const user = useUserSession();
-  const restaurantsEnabled = useFeatureEnabled("restaurants");
-  const availableRoles = USER_ROLES.filter(
-    (role) =>
-      !SETTINGS_ONLY_ROLES.includes(role) &&
-      (restaurantsEnabled || !RESTAURANT_ROLES.includes(role)),
-  );
+  const router = useRouter();
+  const availableRoles = useAssignableRoles();
   const form = useForm<UserFormValue>({
     resolver: zodResolver(userFormSchema),
     defaultValues: {
+      name: "",
       email: "",
       password: "",
       repeatPassword: "",
@@ -93,12 +94,12 @@ export default function NewUserModal() {
       setLoading(false);
       return;
     }
-    const response = await createUser(
-      user.companyId,
-      data.email,
-      data.password,
-      data.role as UserRole,
-    );
+    const response = await createUser({
+      name: data.name,
+      email: data.email,
+      password: data.password,
+      role: data.role,
+    });
 
     setLoading(false);
 
@@ -125,6 +126,7 @@ export default function NewUserModal() {
       description: `Usuario creado como ${ROLE_LABELS[data.role as UserRole]}`,
     });
     setOpen(false);
+    router.refresh();
   };
 
   return (
@@ -147,6 +149,23 @@ export default function NewUserModal() {
             onSubmit={form.handleSubmit(onSubmit)}
             className="flex flex-col gap-4 w-full"
           >
+            <FormField
+              control={form.control}
+              name="name"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Nombre</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder="Nombre que se vera en caja y comandas"
+                      disabled={loading}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="email"

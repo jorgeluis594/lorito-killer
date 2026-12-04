@@ -44,11 +44,12 @@ export default function UserAuthForm({ action }: UserAuthFormProps) {
   });
   const onSubmit = async (data: UserFormValue) => {
     if (action === "signup") {
-      const createUserResponse = await createUser(
-        "TODO: This view is not beging used, do we need to remove this?",
-        data.email,
-        data.password,
-      );
+      // TODO: This view is not beging used, do we need to remove this?
+      const createUserResponse = await createUser({
+        name: data.email,
+        email: data.email,
+        password: data.password,
+      });
       if (!createUserResponse.success) {
         form.setError("email", {
           type: "manual",

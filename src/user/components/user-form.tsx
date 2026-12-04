@@ -28,7 +28,7 @@ function UserFormFields({ user }: { user: User }) {
 
   const onSubmit = async () => {
     setLoading(true);
-    const updatedUserResponse = await updateUser({ ...user, name });
+    const updatedUserResponse = await updateUser(user.id, { name });
     setLoading(false);
     if (!updatedUserResponse.success) {
       toast({
