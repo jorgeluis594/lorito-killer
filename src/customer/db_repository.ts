@@ -133,9 +133,12 @@ export const createNameOnlyCustomer = async (
   fullName: string,
 ): Promise<response<NaturalCustomer>> => {
   try {
-    const created = await prisma().customer.create({
-      data: { companyId, legalName: fullName },
-    });
+    // Reutiliza el mismo nombre suelto para no crear una fila por venta.
+    const nameOnly = { companyId, legalName: fullName };
+    const created =
+      (await prisma().customer.findFirst({
+        where: { ...nameOnly, documentType: null, documentNumber: null },
+      })) ?? (await prisma().customer.create({ data: nameOnly }));
 
     return {
       success: true,

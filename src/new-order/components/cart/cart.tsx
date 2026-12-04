@@ -30,7 +30,10 @@ import {
 import CustomerSelector from "@/customer/components/customer-selector";
 import NewCustomerModal from "@/customer/components/new-customer-modal";
 import { fullName } from "@/customer/utils";
-import { buildNameOnlyCustomer } from "@/customer/use-cases/name-only-customer";
+import {
+  buildNameOnlyCustomer,
+  NAME_ONLY_MAX_LENGTH,
+} from "@/customer/use-cases/name-only-customer";
 import { Input } from "@/shared/components/ui/input";
 import { cn, formatPrice } from "@/lib/utils";
 import PaymentModal from "@/new-order/components/create-order-modal/payment-modal";
@@ -281,7 +284,7 @@ export default function Cart() {
                       <Input
                         id="sale-customer-name"
                         autoComplete="off"
-                        maxLength={200}
+                        maxLength={NAME_ONLY_MAX_LENGTH}
                         placeholder="Nombre para el comprobante"
                         value={customerName}
                         onChange={(event) =>
