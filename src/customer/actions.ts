@@ -1,10 +1,6 @@
 "use server";
 
-import {
-  type Customer,
-  type CustomerDocumentType,
-  RUC,
-} from "@/customer/types";
+import { type Customer } from "@/customer/types";
 import { response } from "@/lib/types";
 import {
   createCustomer as persistCustomer,
@@ -41,7 +37,7 @@ export const createCustomer = async (
 
 export const searchCustomer = async (
   documentNumber: string,
-  customerDocumentType: CustomerDocumentType,
+  documentType: string,
 ): Promise<response<Customer>> => {
   const session = await getSession();
   if (!session.user) {
@@ -72,7 +68,7 @@ export const searchCustomer = async (
   });
 
   const fetchFunction =
-    customerDocumentType === RUC ? fetchCustomerByRuc : fetchCustomerByDNI;
+    documentType === "invoice" ? fetchCustomerByRuc : fetchCustomerByDNI;
 
   const response = await fetchFunction(documentNumber);
 

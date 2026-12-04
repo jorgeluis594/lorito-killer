@@ -17,11 +17,17 @@ import {
   CommandItem,
   CommandList,
 } from "@/shared/components/ui/command";
-import { CustomerType, InferCustomerType } from "@/customer/types";
+import {
+  CARNET_EXTRANJERIA,
+  CustomerType,
+  DNI,
+  InferCustomerType,
+  RUC,
+} from "@/customer/types";
 import { getMany } from "@/customer/api_repository";
 import * as React from "react";
 import { useEffect, useState } from "react";
-import { customerAllowedForDocument, fullName } from "@/customer/utils";
+import { fullName } from "@/customer/utils";
 import { useOrderFormStore } from "@/new-order/order-form-provider";
 
 export interface CustomerSelectorProps<T extends CustomerType | undefined> {
@@ -46,11 +52,14 @@ export default function CustomerSelector<T extends CustomerType | undefined>({
   const [customers, setCustomers] = useState<InferCustomerType<T>[]>([]);
   const { toast } = useToast();
 
-  const visibleCustomers = showAll
-    ? customers
-    : customers.filter((customer) =>
-        customerAllowedForDocument(customer, order.documentType),
-      );
+  const naturalCustomer = customers.filter(
+    (customer) =>
+      customer.documentType === DNI ||
+      customer.documentType === CARNET_EXTRANJERIA,
+  );
+  const businessCustomer = customers.filter(
+    (customer) => customer.documentType === RUC,
+  );
 
   const searchCustomers = async (q: string) => {
     const response = await getMany({ q: q, customerType });
@@ -112,15 +121,36 @@ export default function CustomerSelector<T extends CustomerType | undefined>({
           <CommandList>
             <CommandEmpty>No se encontro ningun cliente</CommandEmpty>
             <CommandGroup>
-              {visibleCustomers.map((customer) => (
-                <CommandItem
-                  key={customer.id}
-                  value={customer.id}
-                  onSelect={onCustomerSelect}
-                >
-                  <span>{fullName(customer)}</span>
-                </CommandItem>
-              ))}
+              {showAll
+                ? customers.map((customer) => (
+                    <CommandItem
+                      key={customer.id}
+                      value={customer.id}
+                      onSelect={onCustomerSelect}
+                    >
+                      <span>{fullName(customer)}</span>
+                    </CommandItem>
+                  ))
+                : order.documentType === "ticket" ||
+                    order.documentType === "receipt"
+                  ? naturalCustomer.map((customer) => (
+                      <CommandItem
+                        key={customer.id}
+                        value={customer.id}
+                        onSelect={onCustomerSelect}
+                      >
+                        <span>{fullName(customer)}</span>
+                      </CommandItem>
+                    ))
+                  : businessCustomer.map((customer) => (
+                      <CommandItem
+                        key={customer.id}
+                        value={customer.id}
+                        onSelect={onCustomerSelect}
+                      >
+                        <span>{fullName(customer)}</span>
+                      </CommandItem>
+                    ))}
             </CommandGroup>
           </CommandList>
         </Command>
