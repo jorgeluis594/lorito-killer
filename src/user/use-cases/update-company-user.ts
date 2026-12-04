@@ -46,7 +46,7 @@ export default async function updateCompanyUser(
   if (target.role === "SELLER") {
     return {
       success: false,
-      message: "Los sellers se gestionan desde configuracion de Sellers",
+      message: "Los sellers se gestionan desde configuración de Sellers",
     };
   }
 

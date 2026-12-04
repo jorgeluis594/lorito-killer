@@ -18,8 +18,8 @@ const createCompanyUserSchema = z.object({
     .trim()
     .min(1, "Ingresa el nombre")
     .max(100, "El nombre no puede superar 100 caracteres"),
-  email: z.string().email("Ingrese un email valido"),
-  password: z.string().min(6, "La contrasena debe tener al menos 6 caracteres"),
+  email: z.string().email("Ingrese un email válido"),
+  password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
   role: z.enum(USER_ROLES).default("CASHIER"),
 });
 
@@ -51,7 +51,10 @@ export const createUser = protectedAction(
       return { success: false, message: createdUserResponse.message };
     }
 
-    revalidatePath("/dashboard/settings/company");
+    revalidatePath(
+      "/[subdomain]/dashboard/(dashboard)/settings/company",
+      "page",
+    );
     return createdUserResponse;
   },
 );
@@ -67,7 +70,10 @@ export const updateUser = protectedAction(
     );
     if (!updatedUserResponse.success) return updatedUserResponse;
 
-    revalidatePath("/dashboard/settings/company");
+    revalidatePath(
+      "/[subdomain]/dashboard/(dashboard)/settings/company",
+      "page",
+    );
     return updatedUserResponse;
   },
 );

@@ -157,7 +157,7 @@ export default function NewUserModal() {
                   <FormLabel>Nombre</FormLabel>
                   <FormControl>
                     <Input
-                      placeholder="Nombre que se vera en caja y comandas"
+                      placeholder="Nombre que se verá en caja y comandas"
                       disabled={loading}
                       {...field}
                     />

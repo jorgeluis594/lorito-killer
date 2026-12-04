@@ -123,7 +123,7 @@ describe("updateUser", () => {
 
     expect(result).toEqual({
       success: false,
-      message: "Los sellers se gestionan desde configuracion de Sellers",
+      message: "Los sellers se gestionan desde configuración de Sellers",
     });
     expect(mocks.updateCompanyUser).not.toHaveBeenCalled();
   });
@@ -183,6 +183,22 @@ describe("updateUser", () => {
       data: { ...waiter, name: "Ana Quispe", role: "WAITER", active: true },
     });
     expect(mocks.countActiveAdmins).not.toHaveBeenCalled();
+  });
+
+  test("permite cambiar rol y estado de un usuario sin nombre sin enviar el nombre", async () => {
+    mocks.findCompanyUser.mockResolvedValue({ success: true, data: waiter });
+
+    const result = await updateUser(waiter.id, {
+      role: "CASHIER",
+      active: false,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mocks.updateCompanyUser).toHaveBeenCalledWith(
+      "company-1",
+      waiter.id,
+      { role: "CASHIER", active: false },
+    );
   });
 
   test("rechaza un nombre vacio", async () => {

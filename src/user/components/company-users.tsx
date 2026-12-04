@@ -3,7 +3,6 @@
 import { Pencil } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import * as z from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
@@ -46,21 +45,13 @@ import {
 import { useToast } from "@/shared/components/ui/use-toast";
 import { ROLE_LABELS } from "@/authorization/types";
 import { updateUser } from "@/user/actions";
-import { COMPANY_USER_ROLES } from "@/user/schemas/update-company-user-schema";
+import {
+  buildEditUserSchema,
+  buildUserChanges,
+  type EditUserFormValue,
+} from "@/user/components/edit-user-form-schema";
 import { useAssignableRoles } from "@/user/components/use-assignable-roles";
 import type { User } from "@/user/types";
-
-const editUserSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, { message: "Ingresa el nombre" })
-    .max(100, { message: "El nombre no puede superar 100 caracteres" }),
-  role: z.enum(COMPANY_USER_ROLES, { required_error: "Selecciona un rol" }),
-  active: z.boolean(),
-});
-
-type EditUserFormValue = z.infer<typeof editUserSchema>;
 
 type CompanyUsersProps = {
   users: User[];
@@ -165,7 +156,7 @@ function EditUserForm({
   const availableRoles = useAssignableRoles(user.role);
 
   const form = useForm<EditUserFormValue>({
-    resolver: zodResolver(editUserSchema),
+    resolver: zodResolver(buildEditUserSchema(user)),
     defaultValues: {
       name: user.name ?? "",
       role: user.role as EditUserFormValue["role"],
@@ -175,7 +166,7 @@ function EditUserForm({
 
   const onSubmit = (data: EditUserFormValue) => {
     startSaving(async () => {
-      const response = await updateUser(user.id, data);
+      const response = await updateUser(user.id, buildUserChanges(user, data));
 
       if (!response.success) {
         toast({
@@ -188,7 +179,7 @@ function EditUserForm({
 
       toast({
         title: "Usuario actualizado",
-        description: `${response.data.name} quedo como ${ROLE_LABELS[response.data.role]}`,
+        description: `${response.data.name || response.data.email} quedó como ${ROLE_LABELS[response.data.role]}`,
       });
       onDone();
       router.refresh();
@@ -199,7 +190,9 @@ function EditUserForm({
     <>
       <DialogHeader>
         <DialogTitle>Editar usuario</DialogTitle>
-        <DialogDescription className="break-all">{user.email}</DialogDescription>
+        <DialogDescription className="break-all">
+          {user.email}
+        </DialogDescription>
       </DialogHeader>
 
       <Form {...form}>
@@ -215,7 +208,7 @@ function EditUserForm({
                 <FormLabel>Nombre</FormLabel>
                 <FormControl>
                   <Input
-                    placeholder="Nombre que se vera en caja y comandas"
+                    placeholder="Nombre que se verá en caja y comandas"
                     disabled={isSaving}
                     {...field}
                   />
@@ -262,7 +255,7 @@ function EditUserForm({
                   <FormDescription>
                     {isCurrentUser
                       ? "No puedes desactivar tu propia cuenta."
-                      : "Un usuario inactivo no puede iniciar sesion."}
+                      : "Un usuario inactivo no puede iniciar sesión."}
                   </FormDescription>
                 </div>
                 <FormControl>
