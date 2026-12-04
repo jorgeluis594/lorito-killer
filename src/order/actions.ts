@@ -4,7 +4,7 @@ import { Order } from "./types";
 import { response } from "@/lib/types";
 import { create as createOrder } from "./db_repository";
 import { revalidatePath } from "next/cache";
-import { getLastOpenCashShift } from "@/cash-shift/db_repository";
+import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
 import { getCompany as findCompany } from "@/company/db_repository";
 import { find as findProduct } from "@/product/db_repository";
 import {
@@ -75,7 +75,7 @@ export const create = protectedAction(
       };
     }
 
-    const openCashShiftResponse = await getLastOpenCashShift(user.id);
+    const openCashShiftResponse = await findWorkingCashShift(user);
     const billingCredentialsResponse = await getBillingCredentialsFor(
       user.companyId,
     );
@@ -100,13 +100,6 @@ export const create = protectedAction(
         success: false,
         message: "La caja abierta no coincide con la caja de la venta",
       };*/
-    }
-
-    if (openCashShift.userId !== user.id) {
-      return {
-        success: false,
-        message: "La caja abierta no pertenece al usuario",
-      };
     }
 
     const sellerResponse = await resolveOrderSellerId(

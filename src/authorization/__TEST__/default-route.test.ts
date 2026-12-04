@@ -6,7 +6,7 @@ describe("getDefaultRouteForRole", () => {
     { role: "ADMIN", expected: "/dashboard" },
     { role: "CASHIER", expected: "/dashboard/orders/new" },
     { role: "SELLER", expected: "/dashboard/orders/new" },
-    { role: "WAITER", expected: "/dashboard/orders/new" },
+    { role: "WAITER", expected: "/dashboard/tables" },
     { role: "KITCHEN", expected: "/dashboard/tables" },
     { role: "BARTENDER", expected: "/dashboard/tables" },
   ] as const)("maps $role to $expected", ({ role, expected }) => {

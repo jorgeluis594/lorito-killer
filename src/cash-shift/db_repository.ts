@@ -139,14 +139,20 @@ export const getManyCashShifts = async (
 export const countCashShifts = (companyId: string) =>
   prisma().cashShift.count({ where: { companyId } });
 
-export const getLastOpenCashShift = async (
+export const getLastOpenCashShift = (
   userId: string,
+): Promise<response<OpenCashShift>> => findLastOpenCashShift({ userId });
+
+// Un restaurante trabaja con una sola caja: la abierta de la empresa.
+export const getOpenCompanyCashShift = (
+  companyId: string,
+): Promise<response<OpenCashShift>> => findLastOpenCashShift({ companyId });
+
+const findLastOpenCashShift = async (
+  where: { userId: string } | { companyId: string },
 ): Promise<response<OpenCashShift>> => {
   const cashShift = await prisma().cashShift.findFirst({
-    where: {
-      userId,
-      status: "OPEN",
-    },
+    where: { ...where, status: "OPEN" },
     orderBy: { openedAt: "desc" },
     include: { orders: true, payments: true, expenses: true },
   });

@@ -4,7 +4,7 @@ const DEFAULT_ROUTE_BY_ROLE: Record<UserRole, string> = {
   ADMIN: "/dashboard",
   CASHIER: "/dashboard/orders/new",
   SELLER: "/dashboard/orders/new",
-  WAITER: "/dashboard/orders/new",
+  WAITER: "/dashboard/tables",
   KITCHEN: "/dashboard/tables",
   BARTENDER: "/dashboard/tables",
 };

@@ -1,4 +1,5 @@
-import { getLastOpenCashShift, userExists } from "@/cash-shift/db_repository";
+import { userExists } from "@/cash-shift/db_repository";
+import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
 import { getSession } from "@/lib/auth";
 import { NextResponse } from "next/server";
 
@@ -21,6 +22,6 @@ export async function GET() {
     );
   }
 
-  const response = await getLastOpenCashShift(session.user.id);
+  const response = await findWorkingCashShift(session.user);
   return NextResponse.json(response, { status: response.success ? 200 : 404 });
 }

@@ -8,68 +8,89 @@ import { protectedAction } from "@/authorization/server";
 import { requireFeature } from "@/feature-flags/server";
 import { listUnpaidFulfillmentOrders } from "@/delivery/db_repository";
 
-export const createCashShift = async (
-  userId: string,
-  initialAmount: number,
+export const createCashShift = protectedAction(
+  { resource: "cash_shifts", action: "create" },
+  async (user, initialAmount: number): Promise<response<OpenCashShift>> => {
+    const cashShift: OpenCashShift = {
+      id: crypto.randomUUID(),
+      userId: user.id,
+      companyId: user.companyId,
+      userName: user.name || "Usuario sin nombre",
+      initialAmount: initialAmount,
+      amountInCashRegister: initialAmount,
+      totalSales: 0,
+      totalCashSales: 0,
+      totalDebitCardSales: 0,
+      totalCreditCardSales: 0,
+      totalWalletSales: 0,
+      orders: [],
+      payments: [],
+      expenses: [],
+      status: "open",
+      openedAt: new Date(),
+    };
+
+    return await cashShiftCreator(cashShift);
+  },
+);
+
+// Caja abierta de la empresa del usuario; nunca se confía en la del cliente.
+const findCompanyOpenCashShift = async (
+  companyId: string,
+  cashShiftId: string,
 ): Promise<response<OpenCashShift>> => {
-  const userResponse = await repository.userByEmail(userId);
-  if (!userResponse.success) {
-    return {
-      success: false,
-      message: "Usuario no existe",
-      type: "AuthError",
-    };
+  const found = await repository.findCashShift<OpenCashShift>(cashShiftId);
+  if (
+    !found.success ||
+    found.data.companyId !== companyId ||
+    found.data.status !== "open"
+  ) {
+    return { success: false, message: "No se encontró la caja abierta" };
   }
-
-  const cashShift: OpenCashShift = {
-    id: crypto.randomUUID(),
-    userId: userResponse.data.id,
-    companyId: userResponse.data.companyId,
-    userName: userResponse.data.name || "Usuario sin nombre",
-    initialAmount: initialAmount,
-    amountInCashRegister: initialAmount,
-    totalSales: 0,
-    totalCashSales: 0,
-    totalDebitCardSales: 0,
-    totalCreditCardSales: 0,
-    totalWalletSales: 0,
-    orders: [],
-    payments: [],
-    expenses: [],
-    status: "open",
-    openedAt: new Date(),
-  };
-
-  return await cashShiftCreator(cashShift);
+  return found;
 };
 
-export const closeCashShift = async (
-  cashShift: OpenCashShift,
-  finalAmount: number,
-): Promise<response<ClosedCashShift>> => {
-  const closedCashShift: ClosedCashShift = {
-    ...cashShift,
-    status: "closed",
-    finalAmount: finalAmount,
-    closedAt: new Date(),
-  };
+export const closeCashShift = protectedAction(
+  { resource: "cash_shifts", action: "update" },
+  async (
+    user,
+    cashShiftId: string,
+    finalAmount: number,
+  ): Promise<response<ClosedCashShift>> => {
+    const found = await findCompanyOpenCashShift(user.companyId, cashShiftId);
+    if (!found.success) return found;
 
-  const response = await repository.saveCashShift(closedCashShift);
-  if (!response.success) {
-    return {
-      success: false,
-      message: "No se pudo cerrar caja, comuniquese con soporte",
+    const closedCashShift: ClosedCashShift = {
+      ...found.data,
+      status: "closed",
+      finalAmount: finalAmount,
+      closedAt: new Date(),
     };
-  }
 
-  return response;
-};
+    const response = await repository.saveCashShift(closedCashShift);
+    if (!response.success) {
+      return {
+        success: false,
+        message: "No se pudo cerrar caja, comuniquese con soporte",
+      };
+    }
 
-export const addExpense = async (
-  expense: Expense,
-): Promise<response<Expense>> => {
-  return await repository.addExpense(expense);
-};
+    return response;
+  },
+);
+
+export const addExpense = protectedAction(
+  { resource: "cash_shifts", action: "update" },
+  async (user, expense: Expense): Promise<response<Expense>> => {
+    const found = await findCompanyOpenCashShift(
+      user.companyId,
+      expense.cashShiftId,
+    );
+    if (!found.success) return found;
+
+    return await repository.addExpense(expense);
+  },
+);
 
 export const findOrderItems = async (
   id: string,

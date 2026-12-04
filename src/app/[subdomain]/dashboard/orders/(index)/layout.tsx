@@ -1,5 +1,5 @@
 import React from "react";
-import { getLastOpenCashShift } from "@/cash-shift/db_repository";
+import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
 import { getSession } from "@/lib/auth";
 import OrderItem from "@/order/components/order-item";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
@@ -16,7 +16,7 @@ export default async function OrdersIndexLayout({
   const session = await getSession();
   if (!session.user) return <SignOutRedirection />;
 
-  const cashShiftResponse = await getLastOpenCashShift(session.user.id);
+  const cashShiftResponse = await findWorkingCashShift(session.user);
 
   if (!cashShiftResponse.success) {
     return <div className="h-[calc(100vh-theme(space.14))]">{children}</div>;

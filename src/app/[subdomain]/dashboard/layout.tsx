@@ -10,7 +10,8 @@ import SignOutRedirection from "@/shared/components/sign-out-redirection";
 import InactiveCompanyRedirection from "@/shared/components/inactive-company-redirection";
 import { ProductFormProvider } from "@/new-order/components/products-view/product-searcher-form-provider";
 import { RealtimeProvider } from "@/shared/components/layout/realtime-provider";
-import { getLastOpenCashShift, userExists } from "@/cash-shift/db_repository";
+import { userExists } from "@/cash-shift/db_repository";
+import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
 import { getCompanyFeatures } from "@/feature-flags";
 import { FeatureFlagsProvider } from "@/feature-flags/client";
 import { PrintJobFailureListener } from "@/printing/components/print-job-failure-listener";
@@ -29,7 +30,7 @@ export default async function DashboardLayout({
     companyResponse,
     featureFlags,
   ] = await Promise.all([
-    getLastOpenCashShift(session.user.id),
+    findWorkingCashShift(session.user),
     // this is used to log out the user if it doesn't exist, the logout is done in the CashShiftProvider
     userExists(session.user.id),
     getCompany(session.user.companyId),

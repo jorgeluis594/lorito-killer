@@ -100,7 +100,6 @@ async function sharedCashShift(
     where: {
       companyId,
       status: "OPEN",
-      user: { role: { in: ["ADMIN", "CASHIER"] }, active: true },
     },
     orderBy: [{ openedAt: "desc" }, { id: "asc" }],
     select: { id: true, user: { select: { name: true } } },

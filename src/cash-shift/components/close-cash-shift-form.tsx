@@ -93,7 +93,7 @@ export default function CloseCashShiftForm({
   });
 
   const closeCashShiftUi = async (amount: number) => {
-    const response = await closeCashShift(cashShift!, amount);
+    const response = await closeCashShift(cashShift!.id, amount);
 
     if (!response.success) {
       toast({

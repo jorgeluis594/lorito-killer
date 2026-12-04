@@ -34,7 +34,6 @@ import {
   getUnpaidFulfillmentOrders,
 } from "@/cash-shift/components/actions";
 import { findCashShift } from "@/cash-shift/db_repository";
-import type { OpenCashShift } from "@/cash-shift/types";
 import {
   findDashboardKpis,
   findRecentSales,
@@ -491,9 +490,7 @@ describe("DEL-05 · caja y reportes", () => {
       include: { delivery: true },
       orderBy: { id: "asc" },
     });
-    const shift = await findCashShift<OpenCashShift>(ids.cashShift);
-    if (!shift.success) throw new Error(shift.message);
-    const closed = await closeCashShift(shift.data, 100);
+    const closed = await closeCashShift(ids.cashShift, 100);
     expect(closed.success, JSON.stringify(closed)).toBe(true);
 
     const row = await prisma().cashShift.findUniqueOrThrow({
