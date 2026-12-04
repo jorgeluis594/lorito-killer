@@ -64,13 +64,15 @@ const factproDocumentErrorResponse = (
   responseContentType: res.headers.get("content-type"),
 });
 
+const GENERIC_CUSTOMER_DOCUMENT_NUMBER = "11111111";
+
 function clientParamsBuilder(
   customer: Customer | undefined,
 ): FactproDocument["cliente"] {
   if (!customer) {
     return {
       cliente_tipo_documento: "1",
-      cliente_numero_documento: "11111111",
+      cliente_numero_documento: GENERIC_CUSTOMER_DOCUMENT_NUMBER,
       cliente_denominacion: "Clientes Varios",
       codigo_pais: "PE",
       ubigeo: "",
@@ -98,7 +100,10 @@ function clientParamsBuilder(
 
   return {
     cliente_tipo_documento: clienteTipoDocumento,
-    cliente_numero_documento: customer.documentNumber || "00000000",
+    // Un cliente sin documento (solo nombre) viaja con el documento del
+    // cliente general y su propio nombre.
+    cliente_numero_documento:
+      customer.documentNumber || GENERIC_CUSTOMER_DOCUMENT_NUMBER,
     cliente_denominacion: customer.fullName,
     codigo_pais: "PE",
     ubigeo: customer.geoCode || "",

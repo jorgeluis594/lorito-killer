@@ -30,6 +30,8 @@ import {
 import CustomerSelector from "@/customer/components/customer-selector";
 import NewCustomerModal from "@/customer/components/new-customer-modal";
 import { fullName } from "@/customer/utils";
+import { buildNameOnlyCustomer } from "@/customer/use-cases/name-only-customer";
+import { Input } from "@/shared/components/ui/input";
 import { cn, formatPrice } from "@/lib/utils";
 import PaymentModal from "@/new-order/components/create-order-modal/payment-modal";
 import { useCashShift } from "@/cash-shift/components/cash-shift-provider";
@@ -54,7 +56,9 @@ export default function Cart() {
   const [openPaymentModal, setOpenPaymentModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(false);
   const [mobileView, setMobileView] = useState<"products" | "cart">("products");
+  const [customerName, setCustomerName] = useState("");
   const needsCustomer = order.documentType === "invoice" && !order.customer;
+  const nameOnlyCustomer = buildNameOnlyCustomer(customerName);
 
   return (
     <div className="mx-auto flex h-full max-w-[1600px] flex-col px-3 pt-3 sm:px-6">
@@ -256,6 +260,44 @@ export default function Cart() {
                   />
                   <NewCustomerModal />
                 </div>
+                {order.documentType !== "invoice" && (
+                  <form
+                    className="flex flex-col gap-1"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!nameOnlyCustomer.success) return;
+                      setCustomer(nameOnlyCustomer.data);
+                      setCustomerName("");
+                      setEditingCustomer(false);
+                    }}
+                  >
+                    <label
+                      htmlFor="sale-customer-name"
+                      className="text-sm text-muted-foreground"
+                    >
+                      O escribe solo un nombre, sin registrar al cliente
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="sale-customer-name"
+                        autoComplete="off"
+                        maxLength={200}
+                        placeholder="Nombre para el comprobante"
+                        value={customerName}
+                        onChange={(event) =>
+                          setCustomerName(event.target.value)
+                        }
+                      />
+                      <Button
+                        type="submit"
+                        variant="outline"
+                        disabled={!nameOnlyCustomer.success}
+                      >
+                        Usar nombre
+                      </Button>
+                    </div>
+                  </form>
+                )}
                 {order.customer && order.documentType !== "invoice" && (
                   <Button
                     variant="link"

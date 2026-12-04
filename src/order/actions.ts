@@ -36,6 +36,8 @@ import { validatePayments } from "@/order/use-cases/split-payments";
 import { find as findOrder } from "@/order/db_repository";
 import { findBillingDocumentFor } from "@/document/db_repository";
 import { canCancelOrder } from "@/order/use-cases/can-cancel-order";
+import { createNameOnlyCustomer } from "@/customer/db_repository";
+import { resolveOrderCustomer } from "@/customer/use-cases/name-only-customer";
 
 async function findActiveSellerIdByCode(
   sellerCode: string,
@@ -141,7 +143,20 @@ export const create = protectedAction(
       order: Order;
       document: Document;
     }>(async function () {
-      const createOrderResponse = await createOrder(orderToCreate);
+      const customerResponse = await resolveOrderCustomer(
+        orderToCreate.customer,
+        orderToCreate.documentType,
+        {
+          createNameOnlyCustomer: (fullName) =>
+            createNameOnlyCustomer(user.companyId, fullName),
+        },
+      );
+      if (!customerResponse.success) return customerResponse;
+
+      const createOrderResponse = await createOrder({
+        ...orderToCreate,
+        customer: customerResponse.data,
+      });
       if (!createOrderResponse.success) {
         log.error("create_order_failed", {});
         return createOrderResponse;

@@ -128,6 +128,29 @@ export const createCustomer = async (
   }
 };
 
+export const createNameOnlyCustomer = async (
+  companyId: string,
+  fullName: string,
+): Promise<response<NaturalCustomer>> => {
+  try {
+    const created = await prisma().customer.create({
+      data: { companyId, legalName: fullName },
+    });
+
+    return {
+      success: true,
+      data: {
+        _branch: "NaturalCustomer",
+        id: created.id,
+        companyId: created.companyId,
+        fullName: created.legalName!,
+      },
+    };
+  } catch (e: any) {
+    return { success: false, message: e.message };
+  }
+};
+
 export const findCustomer = async (
   id: string,
   companyId?: string,
@@ -181,6 +204,8 @@ export const getMany = async ({
     const query: Prisma.CustomerFindManyArgs = {
       where: {
         companyId,
+        // Los nombres sueltos de un comprobante no son clientes registrados.
+        documentNumber: { not: null },
       },
       take: 20,
       orderBy: [{ legalName: "asc" }],
