@@ -12,6 +12,21 @@ import { response } from "@/lib/types";
 import { CashShift } from "@/cash-shift/types";
 import { Customer } from "@/customer/types";
 import { DocumentType } from "@/document/types";
+import type { MergeResult } from "@/modifier/use-cases/merge-sale-line";
+
+/** Línea del carrito con la huella y la nota que usa `mergeSaleLine`. */
+export type CartLine = OrderItem & {
+  modifiersKey: string;
+  notes: string | null;
+};
+
+export type AddOrderItemOptions = {
+  /** Posición de la línea que se edita (**Actualizar línea**). */
+  editingIndex?: number | null;
+  isDish?: boolean;
+  /** `grid` es el botón de la grilla: no cambia la nota existente. */
+  source?: "selector" | "grid";
+};
 
 export type OrderFormStore = {
   order: Order;
@@ -26,7 +41,10 @@ export type Actions = {
   removeCustomer: () => void;
   getOrderItemByProduct: (productId: string) => OrderItem | undefined;
   removeOrderItem: (orderItemId: string) => void;
-  addOrderItem: (orderItem: OrderItem) => void;
+  addOrderItem: (
+    orderItem: OrderItem,
+    options?: AddOrderItemOptions,
+  ) => MergeResult<CartLine>;
   updateOrderItem: (orderItem: OrderItem) => void;
   reset: () => void;
   increaseQuantity: (productId: string) => void;
