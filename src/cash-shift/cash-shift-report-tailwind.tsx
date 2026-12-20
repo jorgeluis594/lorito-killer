@@ -342,7 +342,8 @@ export default async function CashShiftReportTw({
                         {order.externalRef}
                       </Link>
                     )}
-                    {correlative(documentMapper[order.id!])}
+                    {documentMapper[order.id!] &&
+                      correlative(documentMapper[order.id!])}
                   </TableCell>
                   <TableCell className="border">{cashShift.userName}</TableCell>
                   <TableCell className="border">
