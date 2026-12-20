@@ -50,7 +50,8 @@ export const ModifierFormSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["expectedUpdatedAt"],
-        message: "Falta la versión del modificador. Recarga e inténtalo de nuevo",
+        message:
+          "Falta la versión del modificador. Recarga e inténtalo de nuevo",
       });
     }
     if (form.kind === "single" && form.cost === undefined) {

@@ -136,7 +136,9 @@ export function managedBadgeText(
   integrationName: string | null | undefined,
 ): string {
   const name = cleanName(integrationName);
-  return name ? `Gestionado por ${name}` : "Lo administra una integración externa";
+  return name
+    ? `Gestionado por ${name}`
+    : "Lo administra una integración externa";
 }
 
 /** Aviso del panel en modo lectura. */
@@ -175,7 +177,6 @@ export function filterCatalog(
       return !text || modifier.name.toLocaleLowerCase("es").includes(text);
     })
     .sort(
-      (a, b) =>
-        a.name.localeCompare(b.name, "es") || a.id.localeCompare(b.id),
+      (a, b) => a.name.localeCompare(b.name, "es") || a.id.localeCompare(b.id),
     );
 }

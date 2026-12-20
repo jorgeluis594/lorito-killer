@@ -14,7 +14,9 @@ import {
 } from "@/modifier/use-cases/describe-modifier";
 import type { CatalogModifier } from "@/modifier/types";
 
-const dto = (overrides: Partial<CatalogModifierDto> = {}): CatalogModifierDto => ({
+const dto = (
+  overrides: Partial<CatalogModifierDto> = {},
+): CatalogModifierDto => ({
   id: "mod-1",
   name: "Modificador",
   kind: "options",
@@ -42,7 +44,11 @@ const plain = (text: string) => text.replace(/\u00a0/g, " ");
 
 describe("resumen del catálogo de modificadores", () => {
   test("lista costo único y opciones con su resumen de elección", () => {
-    const extraQueso = dto({ name: "Extra queso", kind: "single", cost: "3.00" });
+    const extraQueso = dto({
+      name: "Extra queso",
+      kind: "single",
+      cost: "3.00",
+    });
     const salsas = dto({
       name: "Salsas",
       maxSelect: 2,
@@ -51,7 +57,9 @@ describe("resumen del catálogo de modificadores", () => {
 
     expect(plain(describeCostSummary(extraQueso))).toBe("+ S/ 3.00");
     expect(describeChoiceSummary(extraQueso)).toBe("Opcional");
-    expect(plain(describeCostSummary(salsas))).toBe("2 opciones: S/ 1.00 a S/ 1.50");
+    expect(plain(describeCostSummary(salsas))).toBe(
+      "2 opciones: S/ 1.00 a S/ 1.50",
+    );
     expect(describeChoiceSummary(salsas)).toBe("Opcional · hasta 2");
   });
 
@@ -63,7 +71,9 @@ describe("resumen del catálogo de modificadores", () => {
 
   test("un costo único «Siempre incluido» lo dice en la elección", () => {
     expect(
-      describeChoiceSummary(dto({ kind: "single", cost: "1.00", minSelect: 1, maxSelect: 1 })),
+      describeChoiceSummary(
+        dto({ kind: "single", cost: "1.00", minSelect: 1, maxSelect: 1 }),
+      ),
     ).toBe("Siempre incluido");
   });
 
@@ -143,11 +153,23 @@ describe("filtros y textos del catálogo", () => {
   });
 
   test("filtra por estado, origen y nombre sin distinguir mayúsculas", () => {
-    expect(filterCatalog(rows, { ...filters, status: "inactive" }).map((m) => m.id)).toEqual(["b"]);
+    expect(
+      filterCatalog(rows, { ...filters, status: "inactive" }).map((m) => m.id),
+    ).toEqual(["b"]);
     expect(filterCatalog(rows, { ...filters, status: "all" })).toHaveLength(3);
-    expect(filterCatalog(rows, { ...filters, origin: "integration" }).map((m) => m.id)).toEqual(["c"]);
-    expect(filterCatalog(rows, { ...filters, origin: "erp" }).map((m) => m.id)).toEqual(["a"]);
-    expect(filterCatalog(rows, { ...filters, status: "all", query: "QUESO" }).map((m) => m.id)).toEqual(["b"]);
+    expect(
+      filterCatalog(rows, { ...filters, origin: "integration" }).map(
+        (m) => m.id,
+      ),
+    ).toEqual(["c"]);
+    expect(
+      filterCatalog(rows, { ...filters, origin: "erp" }).map((m) => m.id),
+    ).toEqual(["a"]);
+    expect(
+      filterCatalog(rows, { ...filters, status: "all", query: "QUESO" }).map(
+        (m) => m.id,
+      ),
+    ).toEqual(["b"]);
   });
 
   test("la insignia y el aviso nombran la integración configurada o no la nombran", () => {

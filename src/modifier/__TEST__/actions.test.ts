@@ -75,8 +75,14 @@ describe("acciones del catálogo de modificadores", () => {
       const saved = await saveModifier(input());
       const listing = await listCatalog();
 
-      expect(saved).toMatchObject({ success: false, type: "AuthorizationError" });
-      expect(listing).toMatchObject({ success: false, type: "AuthorizationError" });
+      expect(saved).toMatchObject({
+        success: false,
+        type: "AuthorizationError",
+      });
+      expect(listing).toMatchObject({
+        success: false,
+        type: "AuthorizationError",
+      });
       expect(ctx.saveCatalogModifier).not.toHaveBeenCalled();
       expect(ctx.listCatalogModifiers).not.toHaveBeenCalled();
     },
@@ -92,15 +98,26 @@ describe("acciones del catálogo de modificadores", () => {
 
   test.each([
     [{ name: "   " }, "Escribe un nombre", "name"],
-    [{ cost: "3.456" }, "El costo debe tener como máximo dos decimales", "cost"],
+    [
+      { cost: "3.456" },
+      "El costo debe tener como máximo dos decimales",
+      "cost",
+    ],
     [{ cost: "abc" }, "El costo debe tener como máximo dos decimales", "cost"],
-    [{ name: "x".repeat(101) }, "El nombre admite hasta 100 caracteres", "name"],
-  ])("rechaza %j con su mensaje y marca el campo", async (overrides, message, field) => {
-    const result = await saveModifier(input(overrides));
+    [
+      { name: "x".repeat(101) },
+      "El nombre admite hasta 100 caracteres",
+      "name",
+    ],
+  ])(
+    "rechaza %j con su mensaje y marca el campo",
+    async (overrides, message, field) => {
+      const result = await saveModifier(input(overrides));
 
-    expect(result).toMatchObject({ success: false, message, field });
-    expect(ctx.saveCatalogModifier).not.toHaveBeenCalled();
-  });
+      expect(result).toMatchObject({ success: false, message, field });
+      expect(ctx.saveCatalogModifier).not.toHaveBeenCalled();
+    },
+  );
 
   test("editar exige la versión que vio quien edita", async () => {
     const result = await saveModifier(input({ id: "mod-1" }));

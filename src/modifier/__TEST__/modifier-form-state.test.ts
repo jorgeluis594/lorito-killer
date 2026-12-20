@@ -59,9 +59,19 @@ describe("estado del formulario del modificador", () => {
   });
 
   test("un costo único «Siempre incluido» guarda mínimo 1 y máximo 1", () => {
-    const state = { ...emptyFormState(), name: "Servicio", cost: "5.00", alwaysIncluded: true };
+    const state = {
+      ...emptyFormState(),
+      name: "Servicio",
+      cost: "5.00",
+      alwaysIncluded: true,
+    };
     const { input } = toSaveInput(state);
-    expect(input).toMatchObject({ kind: "single", cost: "5.00", minSelect: 1, maxSelect: 1 });
+    expect(input).toMatchObject({
+      kind: "single",
+      cost: "5.00",
+      minSelect: 1,
+      maxSelect: 1,
+    });
     expect(liveChoiceSummary(state)).toBe("Siempre incluido");
   });
 
@@ -84,7 +94,10 @@ describe("estado del formulario del modificador", () => {
 
   test("ordena las opciones con las flechas sin salirse de la lista", () => {
     const options = toFormState(salsas).options;
-    expect(moveOption(options, 0, 1).map((o) => o.name)).toEqual(["Ají", "Mayonesa"]);
+    expect(moveOption(options, 0, 1).map((o) => o.name)).toEqual([
+      "Ají",
+      "Mayonesa",
+    ]);
     expect(moveOption(options, 0, -1)).toBe(options);
     expect(moveOption(options, 1, 1)).toBe(options);
   });

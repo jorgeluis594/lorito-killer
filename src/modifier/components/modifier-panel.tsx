@@ -91,7 +91,10 @@ export function ModifierPanelFooter({
             onClick={onSubmit}
           >
             {saving && (
-              <ReloadIcon aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />
+              <ReloadIcon
+                aria-hidden="true"
+                className="mr-2 h-4 w-4 animate-spin"
+              />
             )}
             {isNew ? "Crear modificador" : "Guardar cambios"}
           </Button>
@@ -197,7 +200,11 @@ export default function ModifierPanel({
         <SheetContent className="flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl [&>button]:flex [&>button]:size-11 [&>button]:items-center [&>button]:justify-center">
           <SheetHeader className="shrink-0 border-b bg-card px-6 py-4 pr-16 text-left sm:px-8 sm:pr-20">
             <SheetTitle className="text-2xl font-bold tracking-tight">
-              {base ? (readOnly ? base.name : "Editar modificador") : "Nuevo modificador"}
+              {base
+                ? readOnly
+                  ? base.name
+                  : "Editar modificador"
+                : "Nuevo modificador"}
             </SheetTitle>
             <SheetDescription>
               {readOnly ? (
@@ -257,7 +264,9 @@ export default function ModifierPanel({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm === "reload" ? "¿Recargar el modificador?" : "¿Descartar los cambios?"}
+              {confirm === "reload"
+                ? "¿Recargar el modificador?"
+                : "¿Descartar los cambios?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm === "reload"
@@ -270,7 +279,9 @@ export default function ModifierPanel({
               {confirm === "reload" ? "Seguir editando" : "Seguir editando"}
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => (confirm === "reload" ? void applyReload() : onClose())}
+              onClick={() =>
+                confirm === "reload" ? void applyReload() : onClose()
+              }
             >
               {confirm === "reload" ? "Recargar" : "Descartar cambios"}
             </AlertDialogAction>

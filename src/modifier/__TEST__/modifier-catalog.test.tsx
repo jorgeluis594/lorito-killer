@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock("@/modifier/actions", () => ({ listCatalog: vi.fn(), saveModifier: vi.fn() }));
+vi.mock("@/modifier/actions", () => ({
+  listCatalog: vi.fn(),
+  saveModifier: vi.fn(),
+}));
 
 import ModifierCatalog from "@/modifier/components/modifier-catalog";
 import ModifierForm from "@/modifier/components/modifier-form";
@@ -11,7 +14,8 @@ import { toFormState } from "@/modifier/use-cases/modifier-form-state";
 import type { CatalogModifierDto } from "@/modifier/use-cases/describe-modifier";
 
 const modifier = (
-  overrides: Partial<CatalogModifierDto> & Pick<CatalogModifierDto, "id" | "name">,
+  overrides: Partial<CatalogModifierDto> &
+    Pick<CatalogModifierDto, "id" | "name">,
 ): CatalogModifierDto => ({
   kind: "single",
   cost: "3.00",
@@ -53,12 +57,21 @@ const punto = modifier({
     { id: "p2", name: "Bien cocido", cost: "0.00", active: true, sortOrder: 1 },
   ],
 });
-const inactivo = modifier({ id: "viejo", name: "Descontinuado", active: false });
+const inactivo = modifier({
+  id: "viejo",
+  name: "Descontinuado",
+  active: false,
+});
 
 const text = (html: string) =>
-  html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replace(/\u00a0/g, " ");
+  html
+    .replace(/<[^>]+>/g, "|")
+    .replace(/\|+/g, "|")
+    .replace(/\u00a0/g, " ");
 
-const render = (props: Partial<React.ComponentProps<typeof ModifierCatalog>> = {}) =>
+const render = (
+  props: Partial<React.ComponentProps<typeof ModifierCatalog>> = {},
+) =>
   text(
     renderToStaticMarkup(
       <ModifierCatalog modifiers={[]} integrationName={null} {...props} />,
@@ -83,20 +96,28 @@ describe("catálogo de modificadores", () => {
   test("muestra el título, el texto auxiliar y la acción principal", () => {
     const html = render({ modifiers: [extraQueso] });
     expect(html).toContain("Modificadores");
-    expect(html).toContain("Opciones y extras que se eligen al vender un producto");
+    expect(html).toContain(
+      "Opciones y extras que se eligen al vender un producto",
+    );
     expect(html).toContain("Nuevo modificador");
   });
 
   test("por defecto oculta los inactivos y el filtro de origen solo aparece con gestionados", () => {
     const sinGestionados = renderToStaticMarkup(
-      <ModifierCatalog modifiers={[extraQueso, inactivo]} integrationName={null} />,
+      <ModifierCatalog
+        modifiers={[extraQueso, inactivo]}
+        integrationName={null}
+      />,
     );
     expect(sinGestionados).toContain("Extra queso");
     expect(sinGestionados).not.toContain("Descontinuado");
     expect(sinGestionados).not.toContain('aria-label="Origen"');
 
     const conGestionados = renderToStaticMarkup(
-      <ModifierCatalog modifiers={[extraQueso, punto]} integrationName={null} />,
+      <ModifierCatalog
+        modifiers={[extraQueso, punto]}
+        integrationName={null}
+      />,
     );
     expect(conGestionados).toContain('aria-label="Origen"');
   });
@@ -147,7 +168,10 @@ describe("catálogo de modificadores", () => {
 
   test("muestra 20 filas y ofrece Cargar más", () => {
     const many = Array.from({ length: 23 }, (_, i) =>
-      modifier({ id: `m${i}`, name: `Modificador ${String(i).padStart(2, "0")}` }),
+      modifier({
+        id: `m${i}`,
+        name: `Modificador ${String(i).padStart(2, "0")}`,
+      }),
     );
     const html = render({ modifiers: many });
     expect(html).toContain("Modificador 19");
@@ -179,9 +203,16 @@ describe("panel de modificador", () => {
     expect(html).toContain(
       "Este modificador lo administra Tienda Web. Los cambios se hacen en esa aplicación",
     );
-    expect(renderToStaticMarkup(
-      <ModifierForm state={toFormState(punto)} onChange={() => {}} readOnly integrationName="Tienda Web" />,
-    )).toMatch(/<input[^>]*disabled/);
+    expect(
+      renderToStaticMarkup(
+        <ModifierForm
+          state={toFormState(punto)}
+          onChange={() => {}}
+          readOnly
+          integrationName="Tienda Web"
+        />,
+      ),
+    ).toMatch(/<input[^>]*disabled/);
     expect(html).not.toContain("Agregar opción");
     expect(html).not.toContain("Desactivar opción");
   });
@@ -189,7 +220,13 @@ describe("panel de modificador", () => {
   test("el pie de un modificador gestionado solo ofrece Cerrar", () => {
     const html = text(
       renderToStaticMarkup(
-        <ModifierPanelFooter readOnly isNew={false} saving={false} onCancel={() => {}} onSubmit={() => {}} />,
+        <ModifierPanelFooter
+          readOnly
+          isNew={false}
+          saving={false}
+          onCancel={() => {}}
+          onSubmit={() => {}}
+        />,
       ),
     );
     expect(html).toContain("Cerrar");
@@ -200,14 +237,26 @@ describe("panel de modificador", () => {
   test("el pie de edición ofrece Cancelar y Guardar cambios; el de alta, Crear modificador", () => {
     const edit = text(
       renderToStaticMarkup(
-        <ModifierPanelFooter readOnly={false} isNew={false} saving={false} onCancel={() => {}} onSubmit={() => {}} />,
+        <ModifierPanelFooter
+          readOnly={false}
+          isNew={false}
+          saving={false}
+          onCancel={() => {}}
+          onSubmit={() => {}}
+        />,
       ),
     );
     expect(edit).toContain("Cancelar");
     expect(edit).toContain("Guardar cambios");
     const create = text(
       renderToStaticMarkup(
-        <ModifierPanelFooter readOnly={false} isNew saving={false} onCancel={() => {}} onSubmit={() => {}} />,
+        <ModifierPanelFooter
+          readOnly={false}
+          isNew
+          saving={false}
+          onCancel={() => {}}
+          onSubmit={() => {}}
+        />,
       ),
     );
     expect(create).toContain("Crear modificador");
@@ -222,7 +271,9 @@ describe("panel de modificador", () => {
       ],
     });
     const html = text(
-      renderToStaticMarkup(<ModifierForm state={withInactive} onChange={() => {}} />),
+      renderToStaticMarkup(
+        <ModifierForm state={withInactive} onChange={() => {}} />,
+      ),
     );
     expect(html).toContain("Desactivar opción");
     expect(html).toContain("Inactiva");
@@ -234,7 +285,11 @@ describe("panel de modificador", () => {
   test("avisa que las ventas anteriores conservan lo elegido al cambiar el tipo", () => {
     const html = text(
       renderToStaticMarkup(
-        <ModifierForm state={toFormState(extraQueso)} onChange={() => {}} kindChanged />,
+        <ModifierForm
+          state={toFormState(extraQueso)}
+          onChange={() => {}}
+          kindChanged
+        />,
       ),
     );
     expect(html).toContain("Las ventas anteriores conservan lo que se eligió");

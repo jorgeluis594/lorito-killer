@@ -18,7 +18,13 @@ import * as z from "zod";
 import React, { useEffect } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { PackageProduct, PackageProductType, Photo } from "@/product/types";
+import {
+  PackageProduct,
+  PackageProductType,
+  Photo,
+  type Product,
+} from "@/product/types";
+import type { response } from "@/lib/types";
 import { EMPTY_PACKAGE_PRODUCT } from "@/product/constants";
 import * as repository from "@/product/api_repository";
 import FileUpload from "@/product/components/file-upload/file-upload";
@@ -43,6 +49,8 @@ import { useProductFormStore } from "@/product/components/form/product-form-stor
 import { ReloadIcon } from "@radix-ui/react-icons";
 import { useUserSession } from "@/lib/use-user-session";
 import ProductItemsSelector from "@/product/components/form/product-items-selector";
+import ProductModifiersField from "@/product/components/form/product-modifiers-field";
+import { useProductModifiers } from "@/product/components/form/use-product-modifiers";
 import CategoriesModal from "@/category/components/category-list-model/category-modal";
 
 type ProductFormValues = z.infer<typeof PackageProductSchema>;
@@ -103,6 +111,11 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
       : productData || EMPTY_PACKAGE_PRODUCT,
   });
 
+  const modifiers = useProductModifiers(
+    formStore.isNew ? undefined : formStore.product?.id,
+    formStore.open,
+  );
+
   const resetForm = () => {
     form.reset(getEmptyProductFormValues(user?.companyId));
   };
@@ -119,12 +132,31 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
   }, [formStore.open, formStore.isNew, formStore.product, user?.companyId]);
 
   const onSubmit = async (data: ProductFormValues) => {
-    formStore.setOpen(false);
+    // Con cambios en las asignaciones el panel sigue abierto hasta saber si se
+    // guardaron: un modificador que dejó de estar disponible marca su fila.
+    const modifierIds = modifiers.idsForSave();
+    if (modifierIds === undefined) formStore.setOpen(false);
+    else formStore.setPerformingAction(true);
+    const modifierFields = modifierIds === undefined ? {} : { modifierIds };
+    const rejected = (res: response<Product>) =>
+      !res.success &&
+      modifierIds !== undefined &&
+      modifiers.applyRejection(res);
     if (!formStore.isNew) {
       const res = await repository.update({
         id: formStore.product.id,
         ...transformToProduct(data, formStore.product.hidden),
+        ...modifierFields,
       });
+      if (rejected(res)) {
+        formStore.setPerformingAction(false);
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: "No se guardó el pack, " + (res.success ? "" : res.message),
+        });
+        return;
+      }
       if (res.success) {
         toast({
           description: "Pack actualizado con exito",
@@ -139,7 +171,19 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
         });
       }
     } else {
-      const res = await repository.create(transformToProduct(data));
+      const res = await repository.create({
+        ...transformToProduct(data),
+        ...modifierFields,
+      });
+      if (rejected(res)) {
+        formStore.setPerformingAction(false);
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: "No se guardó el pack, " + (res.success ? "" : res.message),
+        });
+        return;
+      }
       if (res.success) {
         toast({
           description: "Pack creado con exito",
@@ -419,6 +463,12 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
                       <FormMessage />
                     </FormItem>
                   )}
+                />
+              </div>
+              <div className="border-t pt-5">
+                <ProductModifiersField
+                  state={modifiers}
+                  price={Number(form.watch("price")) || 0}
                 />
               </div>
             </form>

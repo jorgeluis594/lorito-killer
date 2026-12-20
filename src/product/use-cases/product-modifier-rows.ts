@@ -97,7 +97,10 @@ export function moveAssignment(
   const target = index + direction;
   if (index < 0 || target < 0 || target >= erp.length) return [...ids];
   [erp[index], erp[target]] = [erp[target], erp[index]];
-  return [...rows.filter((row) => row.locked).map((row) => row.modifier.id), ...erp];
+  return [
+    ...rows.filter((row) => row.locked).map((row) => row.modifier.id),
+    ...erp,
+  ];
 }
 
 /** Aviso de la ficha: los costos negativos que el producto puede recibir lo dejarían bajo cero. */
@@ -140,4 +143,25 @@ export function flagsFromRejection(rejection: {
   return Object.fromEntries(
     rejection.modifierIds.map((id) => [id, rejection.message]),
   );
+}
+
+/**
+ * Filas cuyo nombre repite el de otra del producto (gestionada o no): la
+ * sincronización de la API puede dejarlas así. Se marcan con el aviso.
+ */
+export function duplicateNameFlags(rows: ReadonlyArray<AssignedRow>): RowFlags {
+  const byName = new Map<string, AssignedRow[]>();
+  for (const row of rows) {
+    const key = normalize(row.modifier.name);
+    byName.set(key, [...(byName.get(key) ?? []), row]);
+  }
+  const flags: Record<string, string> = {};
+  for (const group of byName.values()) {
+    if (group.length < 2) continue;
+    for (const row of group) {
+      flags[row.modifier.id] =
+        `Este producto ya tiene un modificador llamado «${row.modifier.name}». Cambia el nombre de uno de los dos`;
+    }
+  }
+  return flags;
 }

@@ -57,7 +57,9 @@ export default function ModifierForm({
       {readOnly && (
         <Alert>
           <Lock aria-hidden="true" className="h-4 w-4" />
-          <AlertDescription>{managedPanelNotice(integrationName)}</AlertDescription>
+          <AlertDescription>
+            {managedPanelNotice(integrationName)}
+          </AlertDescription>
         </Alert>
       )}
 
@@ -91,7 +93,11 @@ export default function ModifierForm({
             htmlFor={id("kind-single")}
             className="flex min-h-11 cursor-pointer items-start gap-3 rounded-control border p-3 font-normal has-[:checked]:border-primary has-[:checked]:bg-accent"
           >
-            <RadioGroupItem id={id("kind-single")} value="single" className="mt-0.5" />
+            <RadioGroupItem
+              id={id("kind-single")}
+              value="single"
+              className="mt-0.5"
+            />
             <span>
               <span className="block font-semibold">Costo único</span>
               <span className="block text-xs text-muted-foreground">
@@ -103,7 +109,11 @@ export default function ModifierForm({
             htmlFor={id("kind-options")}
             className="flex min-h-11 cursor-pointer items-start gap-3 rounded-control border p-3 font-normal has-[:checked]:border-primary has-[:checked]:bg-accent"
           >
-            <RadioGroupItem id={id("kind-options")} value="options" className="mt-0.5" />
+            <RadioGroupItem
+              id={id("kind-options")}
+              value="options"
+              className="mt-0.5"
+            />
             <span>
               <span className="block font-semibold">Con opciones</span>
               <span className="block text-xs text-muted-foreground">
@@ -141,21 +151,30 @@ export default function ModifierForm({
             <legend className="mb-1 text-sm font-medium">Elección</legend>
             <RadioGroup
               value={state.alwaysIncluded ? "always" : "optional"}
-              onValueChange={(value) => set({ alwaysIncluded: value === "always" })}
+              onValueChange={(value) =>
+                set({ alwaysIncluded: value === "always" })
+              }
               disabled={readOnly}
               className="grid gap-2"
             >
-              <Label htmlFor={id("choice-optional")} className="flex min-h-11 items-center gap-3 font-normal">
+              <Label
+                htmlFor={id("choice-optional")}
+                className="flex min-h-11 items-center gap-3 font-normal"
+              >
                 <RadioGroupItem id={id("choice-optional")} value="optional" />
                 Opcional
               </Label>
-              <Label htmlFor={id("choice-always")} className="flex min-h-11 items-center gap-3 font-normal">
+              <Label
+                htmlFor={id("choice-always")}
+                className="flex min-h-11 items-center gap-3 font-normal"
+              >
                 <RadioGroupItem id={id("choice-always")} value="always" />
                 Siempre incluido
               </Label>
             </RadioGroup>
             <p className="text-xs text-muted-foreground">
-              «Siempre incluido»: toda venta del producto lo lleva y suma su costo.
+              «Siempre incluido»: toda venta del producto lo lleva y suma su
+              costo.
             </p>
           </fieldset>
         </div>
@@ -173,7 +192,9 @@ export default function ModifierForm({
                     <div className="grid gap-1">
                       <Label htmlFor={id(`option-name-${option.key}`)}>
                         Nombre{" "}
-                        <span className="sr-only">de la opción {index + 1}</span>
+                        <span className="sr-only">
+                          de la opción {index + 1}
+                        </span>
                       </Label>
                       <Input
                         id={id(`option-name-${option.key}`)}
@@ -184,7 +205,9 @@ export default function ModifierForm({
                         onChange={(event) =>
                           set({
                             options: state.options.map((o) =>
-                              o.key === option.key ? { ...o, name: event.target.value } : o,
+                              o.key === option.key
+                                ? { ...o, name: event.target.value }
+                                : o,
                             ),
                           })
                         }
@@ -193,7 +216,9 @@ export default function ModifierForm({
                     <div className="grid gap-1">
                       <Label htmlFor={id(`option-cost-${option.key}`)}>
                         Costo · S/{" "}
-                        <span className="sr-only">de la opción {index + 1}</span>
+                        <span className="sr-only">
+                          de la opción {index + 1}
+                        </span>
                       </Label>
                       <Input
                         id={id(`option-cost-${option.key}`)}
@@ -205,7 +230,9 @@ export default function ModifierForm({
                         onChange={(event) =>
                           set({
                             options: state.options.map((o) =>
-                              o.key === option.key ? { ...o, cost: event.target.value } : o,
+                              o.key === option.key
+                                ? { ...o, cost: event.target.value }
+                                : o,
                             ),
                           })
                         }
@@ -227,7 +254,11 @@ export default function ModifierForm({
                           className="size-11"
                           aria-label={`Subir ${option.name || `opción ${index + 1}`}`}
                           disabled={index === 0}
-                          onClick={() => set({ options: moveOption(state.options, index, -1) })}
+                          onClick={() =>
+                            set({
+                              options: moveOption(state.options, index, -1),
+                            })
+                          }
                         >
                           <ArrowUp aria-hidden="true" className="h-4 w-4" />
                         </Button>
@@ -238,7 +269,11 @@ export default function ModifierForm({
                           className="size-11"
                           aria-label={`Bajar ${option.name || `opción ${index + 1}`}`}
                           disabled={index === state.options.length - 1}
-                          onClick={() => set({ options: moveOption(state.options, index, 1) })}
+                          onClick={() =>
+                            set({
+                              options: moveOption(state.options, index, 1),
+                            })
+                          }
                         >
                           <ArrowDown aria-hidden="true" className="h-4 w-4" />
                         </Button>
@@ -250,9 +285,13 @@ export default function ModifierForm({
                             set({
                               options: option.id
                                 ? state.options.map((o) =>
-                                    o.key === option.key ? { ...o, active: !o.active } : o,
+                                    o.key === option.key
+                                      ? { ...o, active: !o.active }
+                                      : o,
                                   )
-                                : state.options.filter((o) => o.key !== option.key),
+                                : state.options.filter(
+                                    (o) => o.key !== option.key,
+                                  ),
                             })
                           }
                         >
@@ -269,7 +308,9 @@ export default function ModifierForm({
                 type="button"
                 variant="outline"
                 className="justify-self-start"
-                onClick={() => set({ options: [...state.options, emptyOption()] })}
+                onClick={() =>
+                  set({ options: [...state.options, emptyOption()] })
+                }
               >
                 <Plus aria-hidden="true" className="mr-2 h-4 w-4" />
                 Agregar opción
@@ -289,7 +330,9 @@ export default function ModifierForm({
                 value={state.minSelect}
                 disabled={readOnly}
                 aria-invalid={Boolean(errors.minSelect)}
-                aria-describedby={errors.minSelect ? id("min-error") : id("min-help")}
+                aria-describedby={
+                  errors.minSelect ? id("min-error") : id("min-help")
+                }
                 onChange={(event) => set({ minSelect: event.target.value })}
               />
               <p id={id("min-help")} className="text-xs text-muted-foreground">
@@ -307,7 +350,9 @@ export default function ModifierForm({
                 value={state.maxSelect}
                 disabled={readOnly}
                 aria-invalid={Boolean(errors.maxSelect)}
-                aria-describedby={errors.maxSelect ? id("max-error") : id("max-help")}
+                aria-describedby={
+                  errors.maxSelect ? id("max-error") : id("max-help")
+                }
                 onChange={(event) => set({ maxSelect: event.target.value })}
               />
               <p id={id("max-help")} className="text-xs text-muted-foreground">
@@ -326,7 +371,8 @@ export default function ModifierForm({
         <div className="grid gap-1">
           <Label htmlFor={id("active")}>Activo</Label>
           <p className="text-xs text-muted-foreground">
-            Si lo desactivas, sale del selector y del buscador de la ficha. Sus asignaciones se conservan.
+            Si lo desactivas, sale del selector y del buscador de la ficha. Sus
+            asignaciones se conservan.
           </p>
         </div>
         <Switch

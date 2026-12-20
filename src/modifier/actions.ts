@@ -13,10 +13,7 @@ import {
   saveCatalogModifier,
   type ModifierSaveFailure,
 } from "@/modifier/db_repository";
-import {
-  ModifierFormSchema,
-  type ModifierFormInput,
-} from "@/modifier/schema";
+import { ModifierFormSchema, type ModifierFormInput } from "@/modifier/schema";
 import {
   toCatalogModifierDto,
   type CatalogModifierDto,
@@ -55,12 +52,7 @@ const saveModifierGuarded = protectedAction(
     try {
       const result = await basePrisma().$transaction(
         (tx) =>
-          saveCatalogModifier(
-            user.companyId,
-            parsed.data,
-            tx,
-            integrationName,
-          ),
+          saveCatalogModifier(user.companyId, parsed.data, tx, integrationName),
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
       if (!result.success) return result;
@@ -124,7 +116,9 @@ const productModifierIdsGuarded = protectedAction(
     productId: string,
   ): Promise<successResponse<{ modifierIds: string[] }>> => ({
     success: true,
-    data: { modifierIds: await findProductModifierIds(user.companyId, productId) },
+    data: {
+      modifierIds: await findProductModifierIds(user.companyId, productId),
+    },
   }),
 );
 

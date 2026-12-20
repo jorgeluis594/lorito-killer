@@ -60,7 +60,10 @@ export function CatalogRow({
       >
         <span className="flex items-start justify-between gap-3">
           <span className="min-w-0 break-words font-bold">{modifier.name}</span>
-          <Badge variant={modifier.active ? "secondary" : "outline"} className="shrink-0">
+          <Badge
+            variant={modifier.active ? "secondary" : "outline"}
+            className="shrink-0"
+          >
             {modifier.active ? "Activo" : "Inactivo"}
           </Badge>
         </span>
@@ -86,7 +89,11 @@ export function CatalogRow({
   );
 }
 
-const STATUS_LABELS = { active: "Activos", inactive: "Inactivos", all: "Todos" };
+const STATUS_LABELS = {
+  active: "Activos",
+  inactive: "Inactivos",
+  all: "Todos",
+};
 const ORIGIN_LABELS = {
   all: "Todos",
   erp: "Del ERP",
@@ -134,7 +141,9 @@ export default function ModifierCatalog({
   const handleSaved = (saved: CatalogModifierDto) => {
     setModifiers((current) =>
       current.some((modifier) => modifier.id === saved.id)
-        ? current.map((modifier) => (modifier.id === saved.id ? saved : modifier))
+        ? current.map((modifier) =>
+            modifier.id === saved.id ? saved : modifier,
+          )
         : [...current, saved],
     );
     setPanel(null);
@@ -159,7 +168,9 @@ export default function ModifierCatalog({
 
       {loadError ? (
         <div role="alert" className="grid gap-3 rounded-container border p-4">
-          <p className="font-medium">No se pudo cargar el catálogo de modificadores</p>
+          <p className="font-medium">
+            No se pudo cargar el catálogo de modificadores
+          </p>
           <Button
             type="button"
             variant="outline"
@@ -219,7 +230,11 @@ export default function ModifierCatalog({
           </div>
 
           {loading ? (
-            <ul className="grid gap-3" aria-busy="true" aria-label="Cargando modificadores">
+            <ul
+              className="grid gap-3"
+              aria-busy="true"
+              aria-label="Cargando modificadores"
+            >
               {[0, 1, 2].map((row) => (
                 <li key={row}>
                   <Skeleton className="h-28 w-full rounded-container" />
@@ -251,7 +266,9 @@ export default function ModifierCatalog({
                 type="button"
                 variant="outline"
                 className="justify-self-center"
-                onClick={() => patchFilters({ query: "", status: "active", origin: "all" })}
+                onClick={() =>
+                  patchFilters({ query: "", status: "active", origin: "all" })
+                }
               >
                 Limpiar filtros
               </Button>

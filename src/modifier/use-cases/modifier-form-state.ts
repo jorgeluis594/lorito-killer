@@ -148,7 +148,8 @@ export function toSaveInput(
           : // Un costo único conserva sus opciones propias anteriores sin tocarlas.
             [],
       minSelect: minSelect ?? 0,
-      maxSelect: maxSelect === undefined || maxSelect === null ? null : maxSelect,
+      maxSelect:
+        maxSelect === undefined || maxSelect === null ? null : maxSelect,
       active: state.active,
     },
   };
