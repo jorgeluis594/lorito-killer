@@ -109,6 +109,21 @@ export const ModifierSyncSchema = z
       return;
     }
     if (body.opciones) duplicateReferences(body.opciones, "opciones", ctx);
+    if (body.costo !== undefined) {
+      // Sin opciones, `minimo` y `maximo` valen 0 o 1 (`maximo` nulo = sin límite sobre una sola opción).
+      const invalid = (field: string, valor: number) =>
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Sin opciones, minimo y maximo valen 0 o 1, y minimo no supera a maximo",
+          path: [field],
+          params: { code: "SOLICITUD_INVALIDA", valor } satisfies IssueParams,
+        });
+      if (body.minimo > 1) invalid("minimo", body.minimo);
+      if (body.maximo !== null && body.maximo > 1) invalid("maximo", body.maximo);
+      if (body.maximo !== null && body.maximo <= 1 && body.minimo <= 1 && body.minimo > body.maximo) {
+        invalid("minimo", body.minimo);
+      }
+    }
   });
 export type ModifierSyncBody = z.infer<typeof ModifierSyncSchema>;
 
