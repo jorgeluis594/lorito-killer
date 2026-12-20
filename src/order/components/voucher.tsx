@@ -393,9 +393,29 @@ const Voucher = ({ order, company, document, qrBase64 }: voucherProps) => (
               >
                 {orderItem.quantity}
               </Text>
-              <Text style={[styles.listProductsText, { width: "40%" }]}>
-                {orderItem.name}
-              </Text>
+              <View style={{ width: "40%" }}>
+                <Text style={styles.listProductsText}>{orderItem.name}</Text>
+                {orderItem.description && (
+                  <Text style={styles.listProductsText}>
+                    {orderItem.description}
+                  </Text>
+                )}
+                {orderItem.modifiers.map((modifier, modifierIndex) => (
+                  <View
+                    key={modifierIndex}
+                    style={{ display: "flex", flexDirection: "row" }}
+                  >
+                    <Text style={[styles.listProductsText, { flexGrow: 1 }]}>
+                      · {modifier.text}
+                    </Text>
+                    {modifier.cost && (
+                      <Text style={styles.listProductsText}>
+                        {modifier.cost}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+              </View>
               <Text
                 style={[
                   styles.listProductsText,

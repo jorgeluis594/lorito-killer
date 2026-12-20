@@ -363,6 +363,7 @@ export const mapReceiptPrintOrderItem = (
     quantity: orderItem.quantity.toNumber(),
     notes: orderItem.notes ?? undefined,
     ...readOrderItemFields(orderItem),
+    isDish: orderItem.product.productType === "DISH",
     discount,
     netTotal: orderItem.netTotal.toNumber(),
     discountAmount: orderItem.discountAmount.toNumber(),
@@ -638,6 +639,7 @@ export async function transformOrdersData(
         return {
           ...oi,
           ...readOrderItemFields(oi),
+          isDish: prismaProductsMap[oi.productId].productType === "DISH",
           unitType:
             UNIT_TYPE_MAPPER[
               prismaProductsMap[oi.productId].unitType || "UNIT"

@@ -44,6 +44,8 @@ export type OrderItem = {
   /** Texto libre del cliente de la integración; va al comprobante. */
   description?: string | null;
   externalRef?: string | null;
+  /** El producto es un plato: cada uno va a su comanda y nunca se agrupa en los documentos. */
+  isDish?: boolean;
   unitType: typeof KG_UNIT_TYPE | typeof UNIT_UNIT_TYPE;
   netTotal: number;
   total: number;
