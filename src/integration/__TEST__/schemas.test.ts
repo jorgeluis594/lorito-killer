@@ -44,6 +44,25 @@ const failureOf = (schema: { safeParse: (v: unknown) => any }, value: unknown) =
 };
 
 describe("ModifierSyncSchema", () => {
+  test.each([
+    ["minimo mayor que 1", { minimo: 2 }, "minimo"],
+    ["maximo mayor que 1", { maximo: 2 }, "maximo"],
+    ["minimo mayor que maximo", { minimo: 1, maximo: 0 }, "minimo"],
+  ])("un modificador con costo rechaza %s y nombra el campo", (_name, limits, field) => {
+    const body = { nombre: "Extra queso", costo: "3.00", productoIds: [PRODUCT], ...limits };
+    expect(failureOf(ModifierSyncSchema, body)).toMatchObject({
+      code: "SOLICITUD_INVALIDA",
+      details: [{ campo: field }],
+    });
+  });
+
+  test("un modificador con costo acepta minimo y maximo entre 0 y 1, y maximo nulo", () => {
+    for (const limits of [{}, { minimo: 1, maximo: 1 }, { minimo: 0, maximo: 0 }, { maximo: null }]) {
+      const body = { nombre: "Extra queso", costo: "3.00", productoIds: [PRODUCT], ...limits };
+      expect(ModifierSyncSchema.safeParse(body).success).toBe(true);
+    }
+  });
+
   test("rechaza un modificador con costo y opciones a la vez", () => {
     expect(failureOf(ModifierSyncSchema, modifier({ costo: "3.00" }))).toMatchObject({
       code: "COSTO_Y_OPCIONES",

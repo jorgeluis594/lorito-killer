@@ -1,7 +1,11 @@
+import type { ModifierSelectionInput } from "@/modifier/types";
+
 export type RoundLineInput = {
   productId: string;
   quantity: number;
   notes?: string;
+  /** Elecciones del cliente; ausentes en un borrador viejo (= sin modificadores). */
+  modifiers?: ModifierSelectionInput[];
 };
 
 export type OrderRoundView = {

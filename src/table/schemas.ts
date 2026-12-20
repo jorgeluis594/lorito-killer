@@ -40,6 +40,12 @@ export type OpenTableValues = z.infer<typeof OpenTableSchema>;
 
 // -- Server action validation schemas --
 
+export const ModifierSelectionSchema = z.object({
+  modifierId: z.string().uuid(),
+  optionId: z.string().uuid().optional(),
+  quantity: z.number().int().min(1).max(10),
+});
+
 export const AddRoundSchema = z.object({
   roundId: z.string().uuid("La ronda no es válida"),
   tableId: z.string().min(1, "El ID de mesa es requerido"),
@@ -49,6 +55,7 @@ export const AddRoundSchema = z.object({
         productId: z.string().min(1, "El ID de producto es requerido"),
         quantity: z.number().int().min(1, "La cantidad debe ser al menos 1"),
         notes: z.string().max(200).optional(),
+        modifiers: z.array(ModifierSelectionSchema).max(20).default([]),
       }),
     )
     .min(1, "Debes agregar al menos un producto"),

@@ -59,7 +59,14 @@ export function useTableDraft(session: TableSession) {
           const result = await saveTableDraft({
             sessionId: sessionId.current,
             revision: revision.current,
-            items: snapshot,
+            items: snapshot.map(
+              ({ productId, quantity, notes, selections }) => ({
+                productId,
+                quantity,
+                notes,
+                modifiers: selections,
+              }),
+            ),
           });
           if (!result.success) {
             setFailure({ message: result.message, type: result.type });
