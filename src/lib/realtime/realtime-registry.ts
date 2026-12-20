@@ -19,7 +19,11 @@ export async function getOrCreateManager<T>(
 
   const provider = await getRealtimeProvider();
   const channel = buildChannelName(companyId, feature);
-  const manager = createRealtimeManager<T>(provider, channel, `${feature}:${event}`);
+  const manager = createRealtimeManager<T>(
+    provider,
+    channel,
+    `${feature}:${event}`,
+  );
 
   registry.set(key, manager);
   return manager;

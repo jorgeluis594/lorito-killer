@@ -2,6 +2,8 @@ import { PrismaClient } from "@prisma/client";
 import { response } from "@/lib/types";
 
 let prismaClient: PrismaClient;
+// Cliente raíz: nunca el que `withinTransaction` pone en su lugar mientras corre.
+let rootPrismaClient: PrismaClient;
 
 if (process.env.NODE_ENV === "production") {
   prismaClient = new PrismaClient();
@@ -11,13 +13,31 @@ if (process.env.NODE_ENV === "production") {
   }
   prismaClient = (global as any).prisma;
 }
+rootPrismaClient = prismaClient;
 
+/** Sustituye el cliente de todo el proceso (también el raíz); solo para pruebas. */
 export const setPrismaClient = (newPrismaClient: PrismaClient) => {
+  prismaClient = newPrismaClient;
+  rootPrismaClient = newPrismaClient;
+};
+
+// Cambia solo el cliente que devuelve `prisma()`; `basePrisma()` no se mueve.
+const setActivePrismaClient = (newPrismaClient: PrismaClient) => {
   prismaClient = newPrismaClient;
 };
 
 export default function prisma(): PrismaClient {
   return prismaClient;
+}
+
+/**
+ * Cliente raíz. A diferencia de `prisma()`, no cambia mientras un
+ * `withinTransaction` está en curso, así que `basePrisma().$transaction(...)`
+ * abre siempre una transacción propia y nunca anida sobre un cliente de
+ * transacción.
+ */
+export function basePrisma(): PrismaClient {
+  return rootPrismaClient;
 }
 
 /**
@@ -36,7 +56,7 @@ export async function withinTransaction<T>(
 
   try {
     await previousPrismaClient.$transaction(async (tx) => {
-      setPrismaClient(tx as any);
+      setActivePrismaClient(tx as any);
       value = await cb();
       if (!value.success) {
         throw new Error("rollback transaction");
@@ -45,7 +65,7 @@ export async function withinTransaction<T>(
   } catch (e) {
     console.error("transaction rolled back");
   } finally {
-    setPrismaClient(previousPrismaClient); // Reset to the previous client
+    setActivePrismaClient(previousPrismaClient); // Reset to the previous client
   }
 
   // @ts-ignore

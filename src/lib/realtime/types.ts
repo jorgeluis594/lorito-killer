@@ -1,4 +1,8 @@
-export type ConnectionState = "connected" | "disconnected" | "connecting" | "error";
+export type ConnectionState =
+  | "connected"
+  | "disconnected"
+  | "connecting"
+  | "error";
 
 export interface BaseRealtimeEvent<T = unknown> {
   event: string;

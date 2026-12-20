@@ -15,10 +15,7 @@ type DomainJobHandler<DataType> = (
 interface DomainJobConfig<DataType> {
   idempotency?: (data: DataType) => string;
   options?: JobOptionsResolver<DataType>;
-  logContext?: (
-    data: DataType,
-    job: Job<DataType>,
-  ) => Record<string, unknown>;
+  logContext?: (data: DataType, job: Job<DataType>) => Record<string, unknown>;
 }
 
 interface RegisteredJob {
@@ -53,7 +50,8 @@ export function createDomainQueue(domainName: string) {
       jobs[fullJobName] = {
         handler: (job) => handler(job.data as DataType, job as Job<DataType>),
         logContext: config.logContext
-          ? (job) => config.logContext!(job.data as DataType, job as Job<DataType>)
+          ? (job) =>
+              config.logContext!(job.data as DataType, job as Job<DataType>)
           : undefined,
       };
 

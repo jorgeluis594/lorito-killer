@@ -10,8 +10,15 @@ import {
   type Product as PrismaProduct,
   type Order as PrismaOrder,
   type OrderItem as PrismaOrderItem,
+  type OrderItemModifier as PrismaOrderItemModifier,
 } from "@prisma/client";
-import { Payment, Discount } from "@/order/types";
+import {
+  Payment,
+  Discount,
+  type OrderItemModifierSnapshot,
+  type PriceSource,
+} from "@/order/types";
+import { isCurrentPayment } from "@/order/current-payments";
 import PaymentMethod = $Enums.PaymentMethod;
 import { UNIT_TYPE_MAPPER } from "@/product/db_repository";
 import { prismaToCustomer } from "@/customer/db_repository";
@@ -28,6 +35,9 @@ async function addOrderItem(
     productPhotoUrl,
     unitType,
     discount,
+    modifiers: _modifiers,
+    priceSource,
+    basePrice,
     ...orderItemData
   } = orderItem;
 
@@ -35,16 +45,124 @@ async function addOrderItem(
     const persistedOrderItem = await prisma().orderItem.create({
       data: {
         ...orderItemData,
+        ...(priceSource
+          ? { priceSource: PRICE_SOURCE_TO_PRISMA[priceSource] }
+          : {}),
+        ...(basePrice !== undefined ? { basePrice } : {}),
         discountValue: discount?.value,
         discountType: discount ? DISCOUNT_TYPE_MAPPER[discount.type] : null,
         orderId,
       },
     });
 
-    return { success: true, data: { ...persistedOrderItem, ...orderItem } };
+    return {
+      success: true,
+      data: {
+        ...persistedOrderItem,
+        ...orderItem,
+        basePrice: orderItem.basePrice ?? null,
+        priceSource: orderItem.priceSource ?? "catalog",
+      },
+    };
   } catch (error: any) {
     return { success: false, message: error.message };
   }
+}
+
+const PRICE_SOURCE_TO_PRISMA: Record<PriceSource, $Enums.PriceSource> = {
+  catalog: "CATALOG",
+  provided: "PROVIDED",
+};
+
+/** Campos de modificadores e integración de una fila de `OrderItem`; las copias se cargan aparte. */
+const readOrderItemFields = (oi: PrismaOrderItem) => ({
+  basePrice: oi.basePrice?.toNumber() ?? null,
+  priceSource: oi.priceSource.toLowerCase() as PriceSource,
+  modifiersKey: oi.modifiersKey,
+  description: oi.description,
+  externalRef: oi.externalRef,
+  modifiers: [] as OrderItemModifierSnapshot[],
+});
+
+const mapModifierSnapshot = (
+  m: PrismaOrderItemModifier,
+): OrderItemModifierSnapshot => ({
+  modifierId: m.modifierId,
+  optionId: m.optionId,
+  modifierName: m.modifierName,
+  optionName: m.optionName,
+  quantity: m.quantity,
+  cost: m.cost.toNumber(),
+  modifierExternalRef: m.modifierExternalRef,
+  optionExternalRef: m.optionExternalRef,
+  sortOrder: m.sortOrder,
+});
+
+/** Una lectura por conjunto de líneas: copias de modificadores por `orderItemId`, en orden. */
+async function loadItemModifiers(
+  orderItemIds: string[],
+): Promise<Map<string, OrderItemModifierSnapshot[]>> {
+  const byItem = new Map<string, OrderItemModifierSnapshot[]>();
+  if (!orderItemIds.length) return byItem;
+  const rows = await prisma().orderItemModifier.findMany({
+    where: { orderItemId: { in: orderItemIds } },
+    orderBy: [{ sortOrder: "asc" }, { modifierName: "asc" }],
+  });
+  for (const row of rows) {
+    const list = byItem.get(row.orderItemId) ?? [];
+    list.push(mapModifierSnapshot(row));
+    byItem.set(row.orderItemId, list);
+  }
+  return byItem;
+}
+
+/** Un solo `user.findMany` con los nombres de quien cobró y de quien anuló. */
+async function loadUserNames(ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Map();
+  const users = await prisma().user.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, name: true },
+  });
+  return new Map(users.map((u) => [u.id, u.name ?? ""]));
+}
+
+const withPaymentNames = (
+  payment: Payment,
+  names: Map<string, string>,
+): Payment => ({
+  ...payment,
+  ...(payment.collectedById && names.has(payment.collectedById)
+    ? { collectedByName: names.get(payment.collectedById) }
+    : {}),
+  ...(payment.voidedById && names.has(payment.voidedById)
+    ? { voidedByName: names.get(payment.voidedById) }
+    : {}),
+});
+
+/** Agrega copias de modificadores y nombres a un pedido ya transformado (solo detalle y copias impresas). */
+async function enrichOrderDetail(order: Order): Promise<Order> {
+  const itemIds = order.orderItems.map((item) => item.id);
+  const allPayments = [...order.payments, ...(order.voidedPayments ?? [])];
+  const [modifiers, names] = await Promise.all([
+    loadItemModifiers(itemIds),
+    loadUserNames(
+      allPayments
+        .flatMap((p) => [p.collectedById, p.voidedById])
+        .filter((id): id is string => !!id),
+    ),
+  ]);
+  return {
+    ...order,
+    orderItems: order.orderItems.map((item) => ({
+      ...item,
+      modifiers: modifiers.get(item.id) ?? [],
+    })),
+    payments: order.payments.map((p) => withPaymentNames(p, names)),
+    voidedPayments: (order.voidedPayments ?? []).map((p) =>
+      withPaymentNames(p, names),
+    ),
+  };
 }
 
 const STATUS_TO_PRISMA_MAPPER: Record<OrderStatus, $Enums.OrderStatus> = {
@@ -62,10 +180,42 @@ const PRISMA_TO_STATUS_MAPPER: Record<$Enums.OrderStatus, OrderStatus> = {
 type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 type PaymentPrismaMatch = Optional<
   PrismaPayment,
-  "id" | "orderId" | "createdAt" | "updatedAt" | "data"
+  | "id"
+  | "orderId"
+  | "createdAt"
+  | "updatedAt"
+  | "data"
+  | "collectionId"
+  | "balanceAfter"
+  | "voidedAt"
+  | "voidedById"
+  | "voidReason"
 >;
 
-function mapPaymentToPrisma(payment: Payment): PaymentPrismaMatch {
+function mapPaymentToPrisma(input: Payment): PaymentPrismaMatch {
+  // Los campos de solo lectura del dominio (nombres, importes como número) no
+  // son columnas; `balanceAfter` se guarda como Decimal.
+  const {
+    balanceAfter,
+    collectedById: _collectedById,
+    collectedByName: _collectedByName,
+    voidedByName: _voidedByName,
+    ...payment
+  } = input;
+  const extras =
+    balanceAfter == null
+      ? {}
+      : { balanceAfter: new Prisma.Decimal(balanceAfter) };
+  return { ...mapPaymentBase(payment), ...extras };
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+function mapPaymentBase(
+  payment: DistributiveOmit<Payment, "balanceAfter">,
+): PaymentPrismaMatch {
   if (payment.method === "cash") {
     const { received_amount, change, ...paymentData } = payment;
     return {
@@ -97,30 +247,36 @@ function mapPaymentToPrisma(payment: Payment): PaymentPrismaMatch {
   }
 }
 
-export function mapPrismaPaymentToPayment(
-  prismaPayment: PaymentPrismaMatch,
-): Payment {
-  if (prismaPayment.method === "CASH") {
+export function mapPrismaPaymentToPayment(input: PaymentPrismaMatch): Payment {
+  const data = (input.data as any) || {};
+  const { balanceAfter, ...row } = input;
+  const prismaPayment = {
+    ...row,
+    // Importes como número solo al presentar; `balanceAfter` es Decimal en base.
+    amount: row.amount.toNumber(),
+    ...(balanceAfter != null ? { balanceAfter: balanceAfter.toNumber() } : {}),
+    ...(typeof data.confirmedById === "string"
+      ? { collectedById: data.confirmedById as string }
+      : {}),
+  };
+  if (row.method === "CASH") {
     return {
       ...prismaPayment,
-      amount: prismaPayment.amount.toNumber(),
-      method: prismaPayment.method.toLowerCase() as any,
-      received_amount: ((prismaPayment.data as any) || {}).received_amount,
-      change: ((prismaPayment.data as any) || {}).change,
+      method: "cash",
+      received_amount: data.received_amount,
+      change: data.change,
     };
-  } else if (prismaPayment.method === "WALLET") {
+  } else if (row.method === "WALLET") {
     return {
       ...prismaPayment,
-      amount: prismaPayment.amount.toNumber(),
-      method: prismaPayment.method.toLowerCase() as any,
-      operationCode: ((prismaPayment.data as any) || {}).operationCode,
-      name: ((prismaPayment.data as any) || {}).name,
+      method: "wallet",
+      operationCode: data.operationCode,
+      name: data.name,
     };
   } else {
     return {
       ...prismaPayment,
-      amount: prismaPayment.amount.toNumber(),
-      method: prismaPayment.method.toLowerCase() as any,
+      method: row.method.toLowerCase() as any,
     };
   }
 }
@@ -192,6 +348,7 @@ export const mapReceiptPrintOrderItem = (
       : "unit",
     quantity: orderItem.quantity.toNumber(),
     notes: orderItem.notes ?? undefined,
+    ...readOrderItemFields(orderItem),
     discount,
     netTotal: orderItem.netTotal.toNumber(),
     discountAmount: orderItem.discountAmount.toNumber(),
@@ -218,7 +375,16 @@ const mapReceiptPrintOrder = async (
   cancellationReason: prismaOrder.cancellationReason || "",
   status: PRISMA_TO_STATUS_MAPPER[prismaOrder.status],
   orderType: prismaOrder.orderType,
-  payments: prismaOrder.payments.map(mapPrismaPaymentToPayment),
+  payments: prismaOrder.payments
+    .filter(isCurrentPayment)
+    .map(mapPrismaPaymentToPayment),
+  voidedPayments: prismaOrder.payments
+    .filter((p) => !isCurrentPayment(p))
+    .map(mapPrismaPaymentToPayment),
+  externalRef: prismaOrder.externalRef,
+  clientRevision: prismaOrder.clientRevision,
+  revisedAt: prismaOrder.revisedAt,
+  paidAt: prismaOrder.paidAt,
   discount: toOrderDiscount(
     prismaOrder.discountType,
     prismaOrder.discountValue,
@@ -326,13 +492,13 @@ export const find = async (
 
     return {
       success: true,
-      data: {
+      data: await enrichOrderDetail({
         ...order,
         deliveryFee: prismaOrder.delivery?.fee.toNumber(),
         customer: prismaOrder.customer
           ? await prismaToCustomer(prismaOrder.customer)
           : undefined,
-      },
+      }),
     };
   } catch (e: any) {
     return { success: false, message: e.message };
@@ -363,7 +529,10 @@ export const findReceiptPrintOrder = async (
       return { success: false, message: "Order not found" };
     }
 
-    return { success: true, data: await mapReceiptPrintOrder(prismaOrder) };
+    return {
+      success: true,
+      data: await enrichOrderDetail(await mapReceiptPrintOrder(prismaOrder)),
+    };
   } catch (e: any) {
     return { success: false, message: e.message };
   }
@@ -448,6 +617,7 @@ export async function transformOrdersData(
 
         return {
           ...oi,
+          ...readOrderItemFields(oi),
           unitType:
             UNIT_TYPE_MAPPER[
               prismaProductsMap[oi.productId].unitType || "UNIT"
@@ -482,9 +652,12 @@ export async function transformOrdersData(
       orderType: prismaOrder.orderType,
       companyId: prismaOrder.companyId || "some_company_id",
       orderItems: parsedOrderItems,
-      payments: (orderPayments[prismaOrder.id] || []).map(
-        mapPrismaPaymentToPayment,
-      ),
+      payments: (orderPayments[prismaOrder.id] || [])
+        .filter(isCurrentPayment)
+        .map(mapPrismaPaymentToPayment),
+      voidedPayments: (orderPayments[prismaOrder.id] || [])
+        .filter((p) => !isCurrentPayment(p))
+        .map(mapPrismaPaymentToPayment),
       discount,
       discountAmount: prismaOrder.discountAmount?.toNumber(),
       total: prismaOrder.total.toNumber(),
