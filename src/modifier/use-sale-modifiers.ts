@@ -27,34 +27,37 @@ export function useSaleModifiers(load: Loader = listSaleModifiers) {
     Pick<SaleModifiersState, "status" | "catalog">
   >({ status: "loading", catalog: EMPTY_SALE_CATALOG });
   const version = useRef(0);
-  const loader = useRef(load);
-  loader.current = load;
 
-  const reload = useCallback(async () => {
-    const mine = ++version.current;
-    setState((current) =>
-      current.status === "ready" ? current : { ...current, status: "loading" },
-    );
-    try {
-      const result = await loader.current();
+  const settle = useCallback(
+    (mine: number, result: response<SaleModifiersCatalog> | null) => {
       if (mine !== version.current) return;
       setState((current) =>
-        result.success
+        result?.success
           ? { status: "ready", catalog: result.data }
           : { ...current, status: "error" },
       );
-    } catch {
-      if (mine !== version.current) return;
-      setState((current) => ({ ...current, status: "error" }));
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const reload = useCallback(async () => {
+    const mine = ++version.current;
+    // Una recarga conserva lo que ya había; solo un error vuelve a «cargando».
+    setState((current) =>
+      current.status === "error" ? { ...current, status: "loading" } : current,
+    );
+    settle(mine, await load().catch(() => null));
+  }, [load, settle]);
 
   useEffect(() => {
-    void reload();
+    const mine = ++version.current;
+    load()
+      .catch(() => null)
+      .then((result) => settle(mine, result));
     return () => {
       version.current += 1;
     };
-  }, [reload]);
+  }, [load, settle]);
 
   return { ...state, reload } satisfies SaleModifiersState;
 }

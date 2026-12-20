@@ -24,6 +24,7 @@ import {
   Loader2,
   Minus,
   Plus,
+  Pencil,
   Eye,
 } from "lucide-react";
 import {
@@ -38,7 +39,7 @@ import {
   AlertDialogTrigger,
 } from "@/shared/components/ui/alert-dialog";
 import { useToast } from "@/shared/components/ui/use-toast";
-import type { TableWithSession } from "../types";
+import type { TableDraftItem, TableWithSession } from "../types";
 import { getTableDerivedStatus } from "../types";
 import { TableStatusBadge } from "./table-status-badge";
 import {
@@ -55,24 +56,34 @@ import {
   SelectValue,
 } from "@/shared/components/ui/select";
 import { getMany } from "@/product/api_repository";
-import { isDishProduct, type Product } from "@/product/types";
-import { mergeSaleLine } from "@/modifier/use-cases/merge-sale-line";
-import type { ModifierSelectionInput } from "@/modifier/types";
-import type { OrderItemModifierSnapshot } from "@/order/types";
+import {
+  isDishProduct,
+  isSingleProduct,
+  type Product,
+} from "@/product/types";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import SaleSelectorHost, {
+  type SelectorTarget,
+} from "@/modifier/components/sale-selector-host";
+import type { SaleProductRef } from "@/modifier/components/modifier-selector";
+import { useSaleModifiers } from "@/modifier/use-sale-modifiers";
+import {
+  modifiersForProduct,
+  productEntry,
+} from "@/modifier/use-cases/sale-selector";
+import {
+  alwaysIncludedLine,
+  baseUnitPrice,
+  lineFromSelection,
+  mergeTableLine,
+  plainLine,
+  previewTableMerge,
+} from "../use-cases/build-table-line";
 import { cn } from "@/lib/utils";
 import { formatPrice } from "@/lib/utils";
 import { differenceInMinutes } from "date-fns";
 
-type CartItem = {
-  productId: string;
-  productName: string;
-  productPrice: number;
-  quantity: number;
-  notes: string;
-  modifiersKey: string;
-  modifiers: OrderItemModifierSnapshot[];
-  selections: ModifierSelectionInput[];
-};
+type CartItem = TableDraftItem;
 
 function OrderSummary({
   session,
@@ -104,11 +115,11 @@ function OrderSummary({
               {item.quantity === 0 ? "Cancelado" : formatPrice(item.total)}
             </span>
           </div>
-          {item.notes ? (
-            <p className="text-muted-foreground break-words">
-              Observación: {item.notes}
-            </p>
-          ) : null}
+          <SaleLineModifiers
+            modifiers={item.modifiers}
+            priceSource={item.priceSource}
+            notes={item.notes}
+          />
         </div>
       ))}
       <div className="flex justify-between border-t pt-2 font-semibold">
@@ -150,6 +161,19 @@ export function TableActionsMenu({
 
   // Cart state
   const [cart, setCart] = useState<CartItem[]>([]);
+  const saleModifiers = useSaleModifiers();
+  const [selector, setSelector] = useState<SelectorTarget<{
+    editingIndex: number | null;
+    isDish: boolean;
+  }> | null>(null);
+  const dishProductIds = useRef(new Set<string>());
+  // `LineRejected`: la línea queda marcada hasta que se edita (su objeto cambia).
+  const [rejection, setRejection] = useState<{
+    item: CartItem;
+    message: string;
+  } | null>(null);
+  const rejectedItem =
+    rejection && cart.includes(rejection.item) ? rejection : null;
   const [sendingRound, setSendingRound] = useState(false);
   const [cancellationReason, setCancellationReason] = useState("");
 
@@ -203,6 +227,8 @@ export function TableActionsMenu({
       setSearchQuery("");
       setProducts([]);
       setCart([]);
+      setSelector(null);
+      setRejection(null);
       setShowTransfer(false);
       setTransferWaiterId("");
       setShowOrder(false);
@@ -210,30 +236,77 @@ export function TableActionsMenu({
     }
   }, [open]);
 
-  const addToCart = useCallback((product: Product) => {
-    roundIdRef.current = null;
-    setCart(
-      (prev) =>
-        mergeSaleLine(
-          prev,
-          {
-            productId: product.id!,
-            productName: product.name,
-            productPrice: product.price,
-            quantity: 1,
-            notes: "",
-            modifiersKey: "",
-            modifiers: [],
-            selections: [],
-          },
-          {
+  const addToCart = useCallback(
+    (product: Product) => {
+      roundIdRef.current = null;
+      const isDish = isDishProduct(product);
+      if (isDish) dishProductIds.current.add(product.id!);
+      const entry = productEntry(
+        saleModifiers.status,
+        saleModifiers.catalog,
+        product.id!,
+      );
+      const base = { id: product.id!, name: product.name, price: product.price };
+      let incoming: CartItem | null = null;
+      if (entry === "plain") incoming = plainLine(base);
+      if (entry === "direct") {
+        incoming = alwaysIncludedLine(
+          base,
+          modifiersForProduct(saleModifiers.catalog, product.id!),
+        );
+      }
+      // Con algo que elegir, o sin saber aún qué hay: el selector. Nunca se
+      // agrega sin los modificadores obligatorios.
+      if (!incoming) {
+        const ref: SaleProductRef = {
+          id: product.id!,
+          name: product.name,
+          price: product.price,
+          unit:
+            isSingleProduct(product) && product.unitType === "kg"
+              ? "kg"
+              : "unit",
+        };
+        setSelector({
+          product: ref,
+          initial: null,
+          meta: { editingIndex: null, isDish },
+        });
+        return;
+      }
+      setCart(
+        (prev) =>
+          mergeTableLine(prev, incoming!, {
             editingIndex: null,
-            isDish: isDishProduct(product),
+            isDish,
             source: "grid",
-          },
-        ).lines,
-    );
-  }, []);
+          }).lines,
+      );
+    },
+    [saleModifiers.catalog, saleModifiers.status],
+  );
+
+  const editCartOptions = (index: number) => {
+    const item = cart[index];
+    if (!item) return;
+    setSelector({
+      product: {
+        id: item.productId,
+        name: item.productName,
+        price: baseUnitPrice(item),
+        unit: "unit",
+      },
+      initial: {
+        selections: item.selections,
+        quantity: item.quantity,
+        notes: item.notes,
+      },
+      meta: {
+        editingIndex: index,
+        isDish: dishProductIds.current.has(item.productId),
+      },
+    });
+  };
 
   const updateCartQuantity = useCallback((index: number, delta: number) => {
     roundIdRef.current = null;
@@ -300,12 +373,22 @@ export function TableActionsMenu({
         setProducts([]);
         onAction();
       } else {
-        toast({
-          title: "Error",
-          description: result.message,
-          variant: "destructive",
-          duration: 5000,
-        });
+        const rejected =
+          result.type === "LineRejected" && result.lineIndex !== undefined
+            ? cart[result.lineIndex]
+            : undefined;
+        if (rejected) {
+          // La línea queda marcada con el motivo; el resto de la ronda sigue intacto.
+          setRejection({ item: rejected, message: result.message });
+          void saleModifiers.reload();
+        } else {
+          toast({
+            title: "Error",
+            description: result.message,
+            variant: "destructive",
+            duration: 5000,
+          });
+        }
       }
     } catch {
       toast({
@@ -496,15 +579,32 @@ export function TableActionsMenu({
                       {cart.map((item, index) => (
                         <div
                           key={`${item.productId}-${index}`}
-                          className="flex items-center justify-between rounded-lg border p-2"
+                          data-line-mark={
+                            rejectedItem?.item === item ? "rejected" : undefined
+                          }
+                          className={cn(
+                            "flex items-center justify-between rounded-lg border p-2",
+                            rejectedItem?.item === item &&
+                              "border-destructive bg-destructive/5",
+                          )}
                         >
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium truncate">
+                            <p className="text-sm font-medium break-words">
                               {item.productName}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {formatPrice(item.productPrice)} c/u
                             </p>
+                            {/* La nota es el campo de abajo: aquí solo las sublíneas. */}
+                            <SaleLineModifiers modifiers={item.modifiers} />
+                            {rejectedItem?.item === item ? (
+                              <p
+                                role="alert"
+                                className="mt-1 text-xs text-destructive"
+                              >
+                                {rejectedItem.message}
+                              </p>
+                            ) : null}
                             <Input
                               value={item.notes}
                               onChange={(event) =>
@@ -517,6 +617,18 @@ export function TableActionsMenu({
                             />
                           </div>
                           <div className="flex items-center gap-1.5 ml-2">
+                            {saleModifiers.catalog.products[item.productId]
+                              ?.needsSelector ? (
+                              <button
+                                type="button"
+                                aria-label={`Editar opciones de ${item.productName}`}
+                                title="Editar opciones"
+                                onClick={() => editCartOptions(index)}
+                                className="flex h-11 w-11 items-center justify-center rounded-md border hover:bg-accent"
+                              >
+                                <Pencil className="h-4 w-4" aria-hidden />
+                              </button>
+                            ) : null}
                             <button
                               onClick={() => updateCartQuantity(index, -1)}
                               className="flex h-7 w-7 items-center justify-center rounded-md border hover:bg-accent"
@@ -812,6 +924,37 @@ export function TableActionsMenu({
             </AlertDialog>
           </div>
         )}
+        <SaleSelectorHost
+          target={selector}
+          saleModifiers={saleModifiers}
+          showNotes
+          previewMerge={(target, candidate) =>
+            previewTableMerge(
+              cart,
+              { productId: target.product.id, ...candidate },
+              target.meta,
+            )
+          }
+          onClose={() => setSelector(null)}
+          onConfirm={(target, { selections, quantity, notes, line }) => {
+            const incoming = lineFromSelection(
+              target.product,
+              line,
+              selections,
+              quantity,
+              notes,
+            );
+            roundIdRef.current = null;
+            const result = mergeTableLine(cart, incoming, {
+              editingIndex: target.meta.editingIndex,
+              isDish: target.meta.isDish,
+              source: "selector",
+            });
+            if (result.noteTooLong) return;
+            setCart(result.lines);
+            setSelector(null);
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

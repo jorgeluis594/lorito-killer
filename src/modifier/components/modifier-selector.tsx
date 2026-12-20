@@ -3,7 +3,6 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useId,
   useMemo,
   useRef,
@@ -392,11 +391,6 @@ export function ModifierSelectorBody({
           notes,
         })
       : null;
-
-  // Al llegar las opciones se deja de mostrar un error de carga anterior.
-  useEffect(() => {
-    if (status === "ready") setErrors({});
-  }, [status]);
 
   const title = `${product.name} · ${formatPrice(product.price)}${byWeight ? " / kg" : ""}`;
   const description =

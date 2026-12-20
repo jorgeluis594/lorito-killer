@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Loader2,
   Minus,
+  Pencil,
   Plus,
   Search,
   Send,
@@ -27,10 +28,31 @@ import { useToast } from "@/shared/components/ui/use-toast";
 import { cn, formatPrice, shortLocalizeDate } from "@/lib/utils";
 import { useCategoryStore } from "@/category/components/category-store-provider";
 import { getMany } from "@/product/api_repository";
-import { isDishProduct, type Product } from "@/product/types";
+import {
+  isDishProduct,
+  isSingleProduct,
+  type Product,
+} from "@/product/types";
 import type { ErrorResponse } from "@/lib/types";
-import type { TableSession } from "../types";
-import { mergeSaleLine } from "@/modifier/use-cases/merge-sale-line";
+import type { TableDraftItem, TableSession } from "../types";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import SaleSelectorHost, {
+  type SelectorTarget,
+} from "@/modifier/components/sale-selector-host";
+import type { SaleProductRef } from "@/modifier/components/modifier-selector";
+import { useSaleModifiers } from "@/modifier/use-sale-modifiers";
+import {
+  modifiersForProduct,
+  productEntry,
+} from "@/modifier/use-cases/sale-selector";
+import {
+  alwaysIncludedLine,
+  baseUnitPrice,
+  lineFromSelection,
+  mergeTableLine,
+  plainLine,
+  previewTableMerge,
+} from "../use-cases/build-table-line";
 import {
   releaseLabel,
   serviceChannel,
@@ -99,6 +121,20 @@ export function TableOrderView({
   const error = failure?.message ?? "";
   const setError = (message: string, type?: ErrorResponse["type"]) =>
     setFailure(message ? { message, type } : null);
+  const saleModifiers = useSaleModifiers();
+  const [selector, setSelector] = useState<SelectorTarget<{
+    /** Posición de la línea del borrador que se edita. */
+    editingIndex: number | null;
+    isDish: boolean;
+  }> | null>(null);
+  const dishProductIds = useRef(new Set<string>());
+  // `LineRejected`: la línea queda marcada hasta que se edita (su objeto cambia).
+  const [rejection, setRejection] = useState<{
+    item: TableDraftItem;
+    message: string;
+  } | null>(null);
+  const rejectedItem =
+    rejection && draft.items.includes(rejection.item) ? rejection : null;
   const channel = serviceChannel(session);
   const [printingTicketId, setPrintingTicketId] = useState<string | null>(null);
   const printRequestIds = useRef(new Map<string, string>());
@@ -161,6 +197,30 @@ export function TableOrderView({
     };
   }, [query, categoryId, retry]);
 
+  // Qué productos son platos: sus líneas nunca se suman.
+  useEffect(() => {
+    for (const product of products) {
+      if (product.id && isDishProduct(product)) {
+        dishProductIds.current.add(product.id);
+      }
+    }
+  }, [products]);
+
+  // Un rechazo al guardar el borrador marca la línea del índice.
+  useEffect(() => {
+    if (
+      draft.errorType !== "LineRejected" ||
+      draft.errorLineIndex === undefined
+    )
+      return;
+    const item = draft.items[draft.errorLineIndex];
+    if (item) {
+      setRejection({ item, message: draft.error });
+      void saleModifiers.reload();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.error, draft.errorType, draft.errorLineIndex]);
+
   function selectCategory(id: string | null) {
     setQuery("");
     setProducts([]);
@@ -169,30 +229,72 @@ export function TableOrderView({
     setCategoryId(id);
   }
 
+  function toProductRef(product: Product): SaleProductRef {
+    return {
+      id: product.id!,
+      name: product.name,
+      price: product.price,
+      unit: isSingleProduct(product) && product.unitType === "kg" ? "kg" : "unit",
+    };
+  }
+
   function add(product: Product) {
     if (!product.id || !editable || busyRef.current) return;
     roundIdRef.current = null;
-    // Desde la grilla no hay selector: la línea no lleva modificadores.
-    draft.edit(
-      mergeSaleLine(
-        draft.items,
-        {
-          productId: product.id,
-          productName: product.name,
-          productPrice: product.price,
-          quantity: 1,
-          notes: "",
-          modifiersKey: "",
-          modifiers: [],
-          selections: [],
-        },
-        {
-          editingIndex: null,
-          isDish: isDishProduct(product),
-          source: "grid",
-        },
-      ).lines,
+    const entry = productEntry(
+      saleModifiers.status,
+      saleModifiers.catalog,
+      product.id,
     );
+    const isDish = isDishProduct(product);
+    const base = { id: product.id, name: product.name, price: product.price };
+    // Con algo que elegir, o sin saber aún qué hay: el selector. Nunca se
+    // agrega sin los modificadores obligatorios.
+    let incoming: TableDraftItem | null = null;
+    if (entry === "plain") incoming = plainLine(base);
+    if (entry === "direct") {
+      incoming = alwaysIncludedLine(
+        base,
+        modifiersForProduct(saleModifiers.catalog, product.id),
+      );
+    }
+    if (!incoming) {
+      setSelector({
+        product: toProductRef(product),
+        initial: null,
+        meta: { editingIndex: null, isDish },
+      });
+      return;
+    }
+    draft.edit(
+      mergeTableLine(draft.items, incoming, {
+        editingIndex: null,
+        isDish,
+        source: "grid",
+      }).lines,
+    );
+  }
+
+  function editOptions(index: number) {
+    const item = draft.items[index];
+    if (!item || !editable) return;
+    setSelector({
+      product: {
+        id: item.productId,
+        name: item.productName,
+        price: baseUnitPrice(item),
+        unit: "unit",
+      },
+      initial: {
+        selections: item.selections,
+        quantity: item.quantity,
+        notes: item.notes,
+      },
+      meta: {
+        editingIndex: index,
+        isDish: dishProductIds.current.has(item.productId),
+      },
+    });
   }
 
   const failureActions = sessionFailureActions(
@@ -220,7 +322,16 @@ export function TableOrderView({
               release,
             );
         if (!result.success) {
-          setError(result.message, result.type);
+          const rejected =
+            result.type === "LineRejected" && result.lineIndex !== undefined
+              ? draft.items[result.lineIndex]
+              : undefined;
+          if (rejected) {
+            setRejection({ item: rejected, message: result.message });
+            void saleModifiers.reload();
+          } else {
+            setError(result.message, result.type);
+          }
           return;
         }
       }
@@ -336,7 +447,7 @@ export function TableOrderView({
               : "Guardando…"}
         </span>
       </header>
-      {error || draft.error ? (
+      {error || (draft.error && !(draft.errorType === "LineRejected" && rejectedItem)) ? (
         <div
           role="alert"
           className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-destructive/10 px-4 py-2 text-sm text-destructive"
@@ -496,9 +607,11 @@ export function TableOrderView({
             ) : products.length ? (
               <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-3">
                 {products.map((product) => {
-                  const quantity =
-                    draft.items.find((item) => item.productId === product.id)
-                      ?.quantity ?? 0;
+                  // Un producto con modificadores puede tener varias líneas: la
+                  // insignia las suma todas.
+                  const quantity = draft.items
+                    .filter((item) => item.productId === product.id)
+                    .reduce((sum, item) => sum + item.quantity, 0);
                   return (
                     <button
                       key={product.id}
@@ -579,21 +692,53 @@ export function TableOrderView({
                 draft.items.map((item, index) => (
                   <div
                     key={`${item.productId}-${index}`}
-                    className="flex flex-col gap-3 border-b pb-4"
+                    data-line-mark={
+                      rejectedItem?.item === item ? "rejected" : undefined
+                    }
+                    className={cn(
+                      "flex flex-col gap-3 border-b pb-4",
+                      rejectedItem?.item === item &&
+                        "rounded-lg border border-destructive bg-destructive/5 p-3",
+                    )}
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <p className="min-w-0 text-sm font-bold break-words">
-                        {item.productName}
-                      </p>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold break-words">
+                          {item.productName}
+                        </p>
+                        {/* La nota es el campo de abajo: aquí solo las sublíneas. */}
+                        <SaleLineModifiers
+                          modifiers={item.modifiers}
+                          className="mt-1"
+                        />
+                      </div>
                       <span className="shrink-0 text-sm tabular-nums">
                         {formatPrice(item.productPrice * item.quantity)}
                       </span>
                     </div>
+                    {rejectedItem?.item === item ? (
+                      <p role="alert" className="text-sm text-destructive">
+                        {rejectedItem.message}
+                      </p>
+                    ) : null}
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs text-muted-foreground">
                         {formatPrice(item.productPrice)} c/u
                       </span>
                       <div className="flex items-center gap-2">
+                        {saleModifiers.catalog.products[item.productId]
+                          ?.needsSelector ? (
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            disabled={busy || !editable}
+                            aria-label={`Editar opciones de ${item.productName}`}
+                            title="Editar opciones"
+                            onClick={() => editOptions(index)}
+                          >
+                            <Pencil aria-hidden />
+                          </Button>
+                        ) : null}
                         <Button
                           variant="outline"
                           size="icon"
@@ -705,11 +850,11 @@ export function TableOrderView({
                               {formatPrice(item.total)}
                             </span>
                           </div>
-                          {item.notes ? (
-                            <p className="text-xs text-muted-foreground break-words">
-                              {item.notes}
-                            </p>
-                          ) : null}
+                          <SaleLineModifiers
+                            modifiers={item.modifiers}
+                            priceSource={item.priceSource}
+                            notes={item.notes}
+                          />
                           {roundDetails?.items.find(
                             (roundItem) => roundItem.orderItemId === item.id,
                           )?.kitchen ? (
@@ -876,6 +1021,37 @@ export function TableOrderView({
           </footer>
         </section>
       </div>
+      <SaleSelectorHost
+        target={selector}
+        saleModifiers={saleModifiers}
+        showNotes
+        previewMerge={(target, candidate) =>
+          previewTableMerge(
+            draft.items,
+            { productId: target.product.id, ...candidate },
+            target.meta,
+          )
+        }
+        onClose={() => setSelector(null)}
+        onConfirm={(target, { selections, quantity, notes, line }) => {
+          const incoming = lineFromSelection(
+            target.product,
+            line,
+            selections,
+            quantity,
+            notes,
+          );
+          roundIdRef.current = null;
+          const result = mergeTableLine(draft.items, incoming, {
+            editingIndex: target.meta.editingIndex,
+            isDish: target.meta.isDish,
+            source: "selector",
+          });
+          if (result.noteTooLong) return;
+          draft.edit(result.lines);
+          setSelector(null);
+        }}
+      />
       {mobileView === "products" ? (
         <div className="shrink-0 border-t bg-card p-3 pb-[max(12px,env(safe-area-inset-bottom))] md:hidden">
           <Button

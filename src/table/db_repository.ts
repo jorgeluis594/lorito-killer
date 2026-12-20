@@ -66,8 +66,27 @@ type PrismaSessionResult = {
       total: { toNumber(): number } | number;
       notes: string | null;
       product: { name: string };
+      priceSource?: string;
+      modifiersKey?: string;
+      modifiers?: Array<{
+        modifierId: string | null;
+        optionId: string | null;
+        modifierName: string;
+        optionName: string | null;
+        quantity: number;
+        cost: { toNumber(): number } | number;
+        modifierExternalRef: string | null;
+        optionExternalRef: string | null;
+        sortOrder: number;
+      }>;
     }>;
   } | null;
+};
+
+/** Nombre del producto y la copia de lo elegido, en el orden de la línea (una sola consulta con la sesión). */
+const ORDER_ITEM_READ = {
+  product: { select: { name: true } },
+  modifiers: { orderBy: [{ sortOrder: "asc" as const }, { id: "asc" as const }] },
 };
 
 type PrismaZoneResult = {
@@ -170,6 +189,14 @@ function mapPrismaSession(s: PrismaSessionResult): TableSession {
               quantity: Number(item.quantity),
               total: Number(item.total),
               notes: item.notes,
+              priceSource: (item.priceSource ?? "CATALOG").toLowerCase() as
+                | "catalog"
+                | "provided",
+              modifiersKey: item.modifiersKey ?? "",
+              modifiers: (item.modifiers ?? []).map((modifier) => ({
+                ...modifier,
+                cost: Number(modifier.cost),
+              })),
               round: roundByOrderItem.get(item.id) ?? 0,
             })),
         }
@@ -457,7 +484,7 @@ export async function findTables(
                 },
                 orderItems: {
                   include: {
-                    product: { select: { name: true } },
+                    ...ORDER_ITEM_READ,
                   },
                   orderBy: { createdAt: "asc" },
                 },
@@ -768,7 +795,7 @@ export async function updateSessionStatus(
             },
             orderItems: {
               include: {
-                product: { select: { name: true } },
+                ...ORDER_ITEM_READ,
               },
             },
           },
@@ -816,7 +843,7 @@ export async function updateSessionWaiter(
             },
             orderItems: {
               include: {
-                product: { select: { name: true } },
+                ...ORDER_ITEM_READ,
               },
             },
           },
@@ -908,7 +935,7 @@ const serviceSessionInclude = {
         orderBy: { number: "asc" },
       },
       orderItems: {
-        include: { product: { select: { name: true } } },
+        include: { ...ORDER_ITEM_READ },
         orderBy: { createdAt: "asc" },
       },
     },

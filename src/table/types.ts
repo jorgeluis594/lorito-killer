@@ -1,5 +1,5 @@
 import type { ModifierSelectionInput } from "@/modifier/types";
-import type { OrderItemModifierSnapshot } from "@/order/types";
+import type { OrderItemModifierSnapshot, PriceSource } from "@/order/types";
 
 export type TableSessionStatus =
   | "OPEN"
@@ -23,6 +23,11 @@ export type TableOrderItem = {
   quantity: number;
   total: number;
   notes?: string | null;
+  /** `provided`: el precio lo fijó la integración y los costos no se muestran. */
+  priceSource?: PriceSource;
+  /** Copia de lo elegido al enviar la línea; vacía si no tiene modificadores. */
+  modifiers?: OrderItemModifierSnapshot[];
+  modifiersKey?: string;
   round: number;
 };
 
