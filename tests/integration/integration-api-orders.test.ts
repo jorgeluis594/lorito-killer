@@ -517,7 +517,7 @@ describe("POST /orders (crear)", () => {
         "lineas[0].productoId",
       ],
       [{ clienteId: randomUUID() }, "clienteId"],
-      [{ vendedorId: ids.cashier.replace(/.$/, "0") }, "vendedorId"],
+      [{ vendedorId: randomUUID() }, "vendedorId"],
     ] as const) {
       const body = orderBody(over);
       const res = await post(body);

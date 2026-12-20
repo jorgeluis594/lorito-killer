@@ -10,18 +10,19 @@ import {
   DropdownMenuTrigger,
 } from "@/shared/components/ui/dropdown-menu";
 import SignOut from "@/shared/components/layout/sign-out";
-import { getServerSession } from "next-auth";
+import { getSession } from "@/lib/auth";
 import Link from "next/link";
-import { authConfig } from "@/lib/auth-config";
+import { settingsEntryFor } from "@/authorization/route-permissions";
 import SignOutRedirection from "@/shared/components/sign-out-redirection";
 
 export async function UserNav() {
-  const session = await getServerSession(authConfig);
+  const session = await getSession();
 
   if (!session?.user) {
     return <SignOutRedirection />;
   }
 
+  const settingsHref = settingsEntryFor(session.user.role);
   const initials = session.user.name?.[0] ?? session.user.email?.[0] ?? "?";
 
   return (
@@ -45,9 +46,11 @@ export async function UserNav() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem>
-            <Link href="/dashboard/settings">Configuración</Link>
-          </DropdownMenuItem>
+          {settingsHref && (
+            <DropdownMenuItem>
+              <Link href={settingsHref}>Configuración</Link>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem>
             <SignOut />
           </DropdownMenuItem>
