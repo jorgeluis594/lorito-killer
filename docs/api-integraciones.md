@@ -1,10 +1,9 @@
 # API de integraciones del ERP
 
-Borrador para revisión del founder. Es el contrato que un cliente de API externo usa para implementar su
-lado; no hay código. La especificación máquina-legible está en
+Contrato que un cliente de API externo usa para escribir en el ERP. La especificación máquina-legible está en
 [`api-integraciones.openapi.yaml`](api-integraciones.openapi.yaml) (OpenAPI 3.1) y dice lo mismo que este
-documento. El análisis de diseño que lo origina (modelo de datos, impacto, riesgos) está en
-[`modificadores.md`](modificadores.md).
+documento. El diseño que lo origina (modelo de datos, impacto, riesgos y decisiones pendientes del ERP) está
+en [`modificadores.md`](modificadores.md).
 
 ## 1. Principio y alcance
 
@@ -46,7 +45,25 @@ No hay clientes registrados, permisos ni alcance por cliente.
 | Identificadores | `id` del ERP (UUID, texto). `referenciaExterna` es el identificador del cliente, texto libre |
 | Empresa | No se envía: es `INTEGRATION_COMPANY_ID` (§2) |
 | Idempotencia | Toda escritura se identifica con una `referenciaExterna`. Repetir la petición con la misma referencia nunca duplica; el detalle está en cada ruta |
-| Unicidad de referencias | Una `referenciaExterna` es única por empresa, dentro de cada tipo: modificador, opción, pedido y (dentro de su pedido) línea |
+| Unicidad de referencias | Una `referenciaExterna` es única por empresa en el modificador y en el pedido; la de una opción es única dentro de su modificador; la de una línea, dentro de su pedido |
+| Límites | Ver «Límites» más abajo; superarlos responde `400 SOLICITUD_INVALIDA` con el campo en `detalle` |
+
+### Límites
+
+| Dato | Máximo | Estado |
+| --- | --- | --- |
+| `referenciaExterna` (cualquiera) | 100 caracteres | Fijado |
+| `notas` de una línea | 200 caracteres | Fijado: el mismo límite de la nota libre del ERP |
+| `nombre` de un modificador o de una opción | 100 caracteres | Conservador; **a confirmar con FactPro** |
+| `descripcion` de una línea | 200 caracteres | Conservador; **a confirmar con FactPro** |
+| Líneas por petición | 100 | Conservador; **a confirmar con FactPro** |
+| Modificadores elegidos por línea | 20 | Conservador |
+| Opciones por modificador | 50 | Conservador |
+| Productos por modificador (`productoIds`) | 500 | Conservador |
+
+Razón: el nombre del producto, la `descripcion` y los modificadores elegidos de cada línea salen juntos en un
+solo ítem del comprobante electrónico (FactPro), y el repositorio no documenta el largo máximo que ese
+proveedor acepta. Hasta confirmarlo se usan valores conservadores; subirlos después no rompe a ningún cliente.
 
 ### Formato de error común
 
@@ -75,8 +92,8 @@ y lista cada campo en falla.
 | 401 | Token ausente o distinto del configurado | `NO_AUTENTICADO` |
 | 403 | `companyId` del cuerpo distinto de la empresa configurada | `EMPRESA_NO_PERMITIDA` |
 | 404 | Pedido, cliente, vendedor o producto inexistente en esa empresa (o pedido creado en el ERP) | `NO_ENCONTRADO` |
-| 409 | Conflicto de estado o de referencia | `REVISION_OBSOLETA`, `PEDIDO_CON_COMPROBANTE`, `REFERENCIA_EN_USO` |
-| 422 | Regla de negocio incumplida | `MODIFICADOR_DESCONOCIDO`, `OPCION_DESCONOCIDA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `SKU_AMBIGUO`, `CANTIDAD_INVALIDA` |
+| 409 | Conflicto de estado | `REVISION_OBSOLETA`, `REVISION_EN_CONFLICTO`, `PEDIDO_CON_COMPROBANTE` |
+| 422 | Regla de negocio incumplida | `MODIFICADOR_DESCONOCIDO`, `MODIFICADOR_INACTIVO`, `OPCION_DESCONOCIDA`, `OPCION_INACTIVA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `CANTIDAD_INVALIDA` |
 | 5xx | Fallo del ERP; el resultado es dudoso | `ERROR_INTERNO` |
 | 503 | El ERP no tiene configurados el token o la empresa de la integración; no se ejecutó nada | `INTEGRACION_NO_CONFIGURADA` |
 
@@ -140,7 +157,7 @@ estado enviado si existe. El cuerpo es el **estado completo**. Sirve para crear,
 | `nombre` | texto | Sí | No vacío |
 | `costo` | importe | Sí, si no hay `opciones` | Dos decimales; cero y negativo válidos. Con `opciones`: `400 COSTO_Y_OPCIONES` |
 | `opciones` | lista | Sí, si no hay `costo` | Al menos una. Con `costo`: `400 COSTO_Y_OPCIONES`. Una opción que existía y no viene en la lista se **desactiva**, no se borra |
-| `opciones[].referenciaExterna` | texto | Sí | Única en la empresa, entre las opciones de todos los modificadores. Repetida dentro del cuerpo: `400`; ya usada por una opción de otro modificador: `409 REFERENCIA_EN_USO` |
+| `opciones[].referenciaExterna` | texto | Sí | Única dentro de este modificador; repetida en el cuerpo: `400`. Dos modificadores distintos pueden usar la misma referencia de opción |
 | `opciones[].nombre` | texto | Sí | No vacío |
 | `opciones[].costo` | importe | Sí | Dos decimales; cero y negativo válidos |
 | `opciones[].activo` | booleano | No (`true`) | `false` desactiva la opción |
@@ -149,7 +166,7 @@ estado enviado si existe. El cuerpo es el **estado completo**. Sirve para crear,
 | `maximo` | entero o `null` | No (`null`) | `null` = sin límite. En un modificador sin opciones, 0 o 1 |
 | `activo` | booleano | No (`true`) | `false` desactiva el modificador; no hay `DELETE` |
 | `orden` | entero | No (`0`) | Orden de presentación |
-| `productos` | lista | Sí | Productos a los que se asigna; puede ser `[]`. **Reemplaza** las asignaciones de este modificador. Cada elemento es `{ "id": "<uuid>" }` o `{ "sku": "<sku>" }` |
+| `productoIds` | lista de UUID | Sí | `id` de los productos a los que se asigna; puede ser `[]`. **Reemplaza** las asignaciones de este modificador. Un producto oculto del POS se puede asignar; inexistente en la empresa: `404` |
 
 **Respuesta**: `201` si se creó, `200` si ya existía.
 
@@ -162,9 +179,8 @@ estado enviado si existe. El cuerpo es el **estado completo**. Sirve para crear,
 | `costo` | importe o `null` | El costo, si no tiene opciones; `null` si tiene opciones |
 | `opciones` | lista | `{ id, referenciaExterna, activo }` por cada opción, desactivadas incluidas; vacía si no tiene opciones |
 
-**Errores de esta ruta**: `400` (cuerpo inválido, `COSTO_Y_OPCIONES`, referencia de opción repetida),
-`401`, `403`, `404`, `409 REFERENCIA_EN_USO` (un producto de `productos` no existe en la empresa), `422 SKU_AMBIGUO` (un `sku` que
-coincide con más de un producto).
+**Errores de esta ruta**: `400` (cuerpo inválido, `COSTO_Y_OPCIONES`, referencia de opción repetida, límite
+superado), `401`, `403`, `404` (un producto de `productoIds` no existe en la empresa), `503`.
 
 **Idempotencia**: la misma petición dos veces responde `200` con el mismo contenido y no cambia nada. Enviar
 un cuerpo distinto con la misma referencia es una actualización.
@@ -180,7 +196,7 @@ un cuerpo distinto con la misma referencia es una actualización.
   "maximo": 1,
   "activo": true,
   "orden": 1,
-  "productos": [{ "id": "7c1d2e44-0000-0000-0000-00000000c001" }],
+  "productoIds": ["7c1d2e44-0000-0000-0000-00000000c001"],
   "opciones": [
     { "referenciaExterna": "coc-jugoso", "nombre": "Jugoso", "costo": "0.00", "activo": true, "orden": 1 },
     { "referenciaExterna": "coc-termino", "nombre": "Término medio", "costo": "0.00", "activo": true, "orden": 2 },
@@ -218,7 +234,7 @@ Respuesta `201`:
   "maximo": 1,
   "activo": true,
   "orden": 2,
-  "productos": [{ "id": "7c1d2e44-0000-0000-0000-00000000c001" }]
+  "productoIds": ["7c1d2e44-0000-0000-0000-00000000c001"]
 }
 ```
 
@@ -253,7 +269,7 @@ Los otros modificadores del ejemplo A se sincronizan igual:
   "maximo": 1,
   "activo": true,
   "orden": 1,
-  "productos": [{ "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }],
+  "productoIds": ["5b2e0c11-0000-0000-0000-00000000aaaa"],
   "opciones": [
     { "referenciaExterna": "talla-10", "nombre": "10", "costo": "-5.00", "activo": true, "orden": 1 },
     { "referenciaExterna": "talla-m", "nombre": "M", "costo": "0.00", "activo": true, "orden": 2 },
@@ -291,7 +307,7 @@ Respuesta `201`:
   "maximo": 1,
   "activo": true,
   "orden": 2,
-  "productos": [{ "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }]
+  "productoIds": ["5b2e0c11-0000-0000-0000-00000000aaaa"]
 }
 ```
 
@@ -324,10 +340,10 @@ comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobr
 | `clienteId` | UUID | No | Cliente del ERP, de la misma empresa; si no existe: `404` |
 | `vendedorId` | UUID | No | Usuario vendedor del ERP, de la misma empresa; si no existe: `404` |
 | `total` | importe | Sí | Debe igualar Σ(`cantidad` × `precioUnitario`) de las líneas; si no: `422 TOTAL_NO_COINCIDE` |
-| `lineas` | lista | Sí | Al menos una |
-| `lineas[].referenciaExterna` | texto | Sí | Única dentro del pedido; repetida: `400` |
-| `lineas[].producto` | objeto | Sí | `{ "id": "<uuid>" }` o `{ "sku": "<sku>" }`. Producto de la empresa; un producto oculto del POS se puede referenciar. `sku` que coincide con más de un producto: `422 SKU_AMBIGUO` |
-| `lineas[].descripcion` | texto | No | Texto libre que se muestra en el comprobante junto al producto |
+| `lineas` | lista | Sí | De 1 a 100 |
+| `lineas[].referenciaExterna` | texto | Sí | Única dentro del pedido; repetida: `400`. Máximo 100 caracteres |
+| `lineas[].productoId` | UUID | Sí | `id` de un producto de la empresa; un producto oculto del POS se puede referenciar. El producto se referencia solo por `id`; inexistente: `404` |
+| `lineas[].descripcion` | texto | No | Máximo 200 caracteres. Texto libre que sale en el comprobante junto al nombre del producto; distinto de `notas` |
 | `lineas[].notas` | texto | No | Máximo 200 caracteres. Nota libre de la línea; no afecta precio ni identidad ni va al comprobante |
 | `lineas[].cantidad` | número | Sí | Mayor que 0. Entera si el producto es por unidad, decimal si es por peso; si no: `422 CANTIDAD_INVALIDA` |
 | `lineas[].precioUnitario` | importe | Sí | ≥ 0. El ERP lo guarda tal cual; no suma costos ni recalcula |
@@ -336,8 +352,10 @@ comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobr
 | `lineas[].modificadores[].opcionReferencia` | texto | Solo si el modificador tiene opciones | Referencia de una opción de ese modificador. Falta en un modificador con opciones: `422 OPCION_REQUERIDA`; presente en uno sin opciones: `422 OPCION_NO_APLICA`; no existe en el modificador: `422 OPCION_DESCONOCIDA` |
 | `lineas[].modificadores[].cantidad` | entero | No (`1`) | ≥ 1; veces que se elige |
 
-Un modificador u opción **inactivo** se rechaza en una línea nueva con el mismo código que uno desconocido
-(`MODIFICADOR_DESCONOCIDO`, `OPCION_DESCONOCIDA`). Todas las referencias faltantes se informan juntas en
+Un modificador u opción que existe pero está **inactivo** se rechaza en una línea nueva con un código propio,
+distinto del de «desconocido»: `422 MODIFICADOR_INACTIVO` y `422 OPCION_INACTIVA`. Razón: el cliente debe poder
+distinguir un error de sincronización (la referencia no existe: `*_DESCONOCIDO`) de una desactivación hecha en
+el catálogo (existe pero no se puede vender). Todas las referencias con problema se informan juntas en
 `detalle`. Las reglas de cantidad mínima y máxima de opciones son del cliente: el ERP no las verifica.
 
 **Respuesta**: `201` si se creó, `200` si ya existía un pedido con esa `referenciaExterna`.
@@ -367,8 +385,8 @@ Un modificador u opción **inactivo** se rechaza en una línea nueva con el mism
 | `…modificadores[].costo` | importe | Costo por unidad vigente al crear el pedido; informativo, no suma al precio |
 
 **Errores de esta ruta**: `400`, `401`, `403`, `404` (cliente, vendedor o producto), `422`
-(`MODIFICADOR_DESCONOCIDO`, `OPCION_DESCONOCIDA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`,
-`TOTAL_NO_COINCIDE`, `CANTIDAD_INVALIDA`, `PRECIO_INVALIDO`, `SKU_AMBIGUO`). Ante cualquier error no se crea
+(`MODIFICADOR_DESCONOCIDO`, `MODIFICADOR_INACTIVO`, `OPCION_DESCONOCIDA`, `OPCION_INACTIVA`,
+`OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `CANTIDAD_INVALIDA`, `PRECIO_INVALIDO`), `503`. Ante cualquier error no se crea
 nada: el pedido, las líneas y las copias se guardan en una sola transacción.
 
 **Idempotencia**: si ya existe un pedido con esa `referenciaExterna`, responde `200` con
@@ -376,7 +394,8 @@ nada: el pedido, las líneas y las copias se guardan en una sola transacción.
 ruta 5.3.
 
 **Requisito previo**: los modificadores referenciados deben estar sincronizados (5.1) antes de enviar el
-pedido; si no, `422 MODIFICADOR_DESCONOCIDO` o `OPCION_DESCONOCIDA`.
+pedido; si no, `422 MODIFICADOR_DESCONOCIDO` o `OPCION_DESCONOCIDA`. En `lineas[].modificadores` se admiten
+hasta 20 elementos por línea.
 
 #### Ejemplo A (restaurante, datos del cliente)
 
@@ -398,7 +417,7 @@ cliente calcula cada precio: 25.00 más los costos elegidos.
   "lineas": [
     {
       "referenciaExterna": "lin-1",
-      "producto": { "id": "7c1d2e44-0000-0000-0000-00000000c001" },
+      "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
       "notas": "sin cebolla, bien picante",
       "cantidad": 2,
       "precioUnitario": "29.50",
@@ -410,7 +429,7 @@ cliente calcula cada precio: 25.00 más los costos elegidos.
     },
     {
       "referenciaExterna": "lin-2",
-      "producto": { "id": "7c1d2e44-0000-0000-0000-00000000c001" },
+      "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
       "cantidad": 1,
       "precioUnitario": "25.00",
       "modificadores": [
@@ -419,7 +438,7 @@ cliente calcula cada precio: 25.00 más los costos elegidos.
     },
     {
       "referenciaExterna": "lin-3",
-      "producto": { "id": "7c1d2e44-0000-0000-0000-00000000c001" },
+      "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
       "cantidad": 1,
       "precioUnitario": "23.00",
       "modificadores": [
@@ -506,7 +525,7 @@ unitario con sus propias reglas; los costos de los modificadores no se recalcula
   "lineas": [
     {
       "referenciaExterna": "det-1",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "notas": "Entregar en bolsa individual",
       "cantidad": 6,
@@ -518,7 +537,7 @@ unitario con sus propias reglas; los costos de los modificadores no se recalcula
     },
     {
       "referenciaExterna": "det-2",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "cantidad": 16,
       "precioUnitario": "38.00",
@@ -529,7 +548,7 @@ unitario con sus propias reglas; los costos de los modificadores no se recalcula
     },
     {
       "referenciaExterna": "det-3",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "cantidad": 4,
       "precioUnitario": "43.00",
@@ -620,8 +639,9 @@ El cuerpo es el estado completo de las líneas.
 | `lineas` | lista | Sí | Estado completo de las líneas, con los mismos campos y reglas que en 5.2 |
 
 **Cómo se aplican las líneas**: se emparejan por `lineas[].referenciaExterna`. Las que existen se
-actualizan, las nuevas se crean y las que no vienen se eliminan. Un modificador u opción inactivo se acepta
-solo en una línea que ya lo tenía; en una línea nueva se rechaza como desconocido.
+actualizan, las nuevas se crean y las que no vienen se **eliminan en el ERP** (el historial de revisiones vive
+en el cliente). Un modificador u opción inactivo se acepta solo en una línea que ya lo tenía; en una línea
+nueva se rechaza con `MODIFICADOR_INACTIVO` u `OPCION_INACTIVA`.
 
 **Respuesta** `200`: el pedido completo, con el formato de la respuesta de 5.2 (`reutilizado` es `true` solo
 si la petición repite la revisión ya aplicada), más:
@@ -630,17 +650,20 @@ si la petición repite la revisión ya aplicada), más:
 | --- | --- | --- |
 | `revisionAplicada` | entero | `revisionNumero` vigente tras la petición |
 
-**Errores de esta ruta**: `400`, `401`, `403`, `404`, `409 REVISION_OBSOLETA`, `409 PEDIDO_CON_COMPROBANTE`,
-`422` (los de 5.2).
+**Errores de esta ruta**: `400`, `401`, `403`, `404`, `409 REVISION_OBSOLETA`, `409 REVISION_EN_CONFLICTO`,
+`409 PEDIDO_CON_COMPROBANTE`, `422` (los de 5.2), `503`.
 
 | Regla | Resultado |
 | --- | --- |
 | Misma `revisionReferencia` y `revisionNumero` que la aplicada | `200` con el estado actual, sin cambios (reintento) |
 | `revisionNumero` menor al aplicado | `409 REVISION_OBSOLETA`: una petición vieja no pisa una revisión más nueva |
+| Mismo `revisionNumero` que el aplicado con otra `revisionReferencia`, o la misma `revisionReferencia` con otro `revisionNumero` | `409 REVISION_EN_CONFLICTO`: no se aplica nada |
 | Pedido con comprobante emitido | `409 PEDIDO_CON_COMPROBANTE` |
-| Pedido con abonos ya cobrados | Se acepta; el saldo es el nuevo total menos lo pagado |
+| Pedido con abonos ya cobrados | Se acepta; el saldo es el nuevo total menos lo pagado. Si el nuevo total queda por debajo de lo pagado, el ERP todavía no define cómo se resuelve (pendiente en [`modificadores.md`](modificadores.md)) |
 | `total` no cuadra con las líneas | `422 TOTAL_NO_COINCIDE`; no cambia nada |
 | Cualquier error | No cambia nada: una sola transacción con el pedido bloqueado |
+
+`REVISION_EN_CONFLICTO` es un código propio y no `REVISION_OBSOLETA`. Razón: «obsoleta» dice al cliente que envíe una revisión más nueva, y aquí eso no resuelve nada; el conflicto indica que dos revisiones distintas comparten número (o una misma referencia cambió de número), un error del cliente que solo se corrige renumerando.
 
 #### Ejemplo A (restaurante, datos del cliente)
 
@@ -664,7 +687,7 @@ Revisión 2 de `web-1001`: `lin-1` pasa de 2 a 3 unidades, `lin-2` se quita, `li
   "lineas": [
     {
       "referenciaExterna": "lin-1",
-      "producto": { "id": "7c1d2e44-0000-0000-0000-00000000c001" },
+      "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
       "notas": "sin cebolla, bien picante",
       "cantidad": 3,
       "precioUnitario": "29.50",
@@ -676,7 +699,7 @@ Revisión 2 de `web-1001`: `lin-1` pasa de 2 a 3 unidades, `lin-2` se quita, `li
     },
     {
       "referenciaExterna": "lin-3",
-      "producto": { "id": "7c1d2e44-0000-0000-0000-00000000c001" },
+      "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
       "cantidad": 1,
       "precioUnitario": "23.00",
       "modificadores": [
@@ -686,7 +709,7 @@ Revisión 2 de `web-1001`: `lin-1` pasa de 2 a 3 unidades, `lin-2` se quita, `li
     },
     {
       "referenciaExterna": "lin-4",
-      "producto": { "id": "7c1d2e44-0000-0000-0000-00000000c001" },
+      "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
       "cantidad": 1,
       "precioUnitario": "26.00",
       "modificadores": [
@@ -775,7 +798,7 @@ Revisión 2 de `pedido-0042`: `det-3` pasa de 4 a 5 unidades.
   "lineas": [
     {
       "referenciaExterna": "det-1",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "notas": "Entregar en bolsa individual",
       "cantidad": 6,
@@ -787,7 +810,7 @@ Revisión 2 de `pedido-0042`: `det-3` pasa de 4 a 5 unidades.
     },
     {
       "referenciaExterna": "det-2",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "cantidad": 16,
       "precioUnitario": "38.00",
@@ -798,7 +821,7 @@ Revisión 2 de `pedido-0042`: `det-3` pasa de 4 a 5 unidades.
     },
     {
       "referenciaExterna": "det-3",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "cantidad": 5,
       "precioUnitario": "43.00",
@@ -872,24 +895,17 @@ Esta API **no tiene rutas de lectura**. El estado del pedido, los pagos y el com
 por sus propios medios de solo lectura; para la app de confección son sus vistas de solo lectura sobre la base
 compartida, fuera de esta API.
 
-## 7. Preguntas abiertas que afectan a la API
+## 7. Decisiones del contrato
 
-1. **Producto por `sku`.** El SKU no es único en el esquema del ERP. ¿La API acepta solo `id` para referenciar
-   productos, o se hace único el SKU por empresa para poder aceptar `sku`? Hasta decidirlo, `sku` responde
-   `422 SKU_AMBIGUO` si coincide con más de un producto.
-2. **Referencias de modificador y de opción.** Se piden dos: la del modificador (ruta) y la de cada opción
-   (única en la empresa), y la línea referencia ambas. ¿Se acepta, o el cliente debe poder
-   referenciar una opción por una sola referencia?
-3. **`descripcion` de la línea.** Se propone un texto libre que sale en el comprobante junto al producto,
-   distinto de `notas` (que no va al comprobante). ¿Se acepta, o ese dato debe ir como modificador?
-4. **Revisión sobre un pedido con abonos o comprobante.** Se propone aceptarla con abonos y rechazarla con
-   comprobante (`409 PEDIDO_CON_COMPROBANTE`), y que una línea ausente de la revisión se **elimine** del
-   ERP. ¿Se confirma? Tampoco está definido el caso de un `revisionNumero` igual al aplicado pero con otra
-   `revisionReferencia`.
-5. **Códigos para lo inactivo y límites.** Un modificador u opción inactivo en una línea nueva se rechaza hoy
-   con el código de «desconocido». ¿Se prefiere un código propio? Y faltan los límites de tamaño: longitud de
-   nombres y de `descripcion` (por el límite del comprobante electrónico) y número máximo de líneas por
-   petición.
-6. **Precio calculado por el ERP.** Esta API respeta siempre el `precioUnitario`; un cliente de tipo
-   restaurante que quisiera que el ERP sume los costos al precio del producto no está cubierto. ¿Debe la API
-   admitirlo (por ejemplo, omitiendo `precioUnitario`) o ese cálculo queda solo para el POS del ERP?
+| Tema | Decisión | Razón |
+| --- | --- | --- |
+| Producto | Se referencia solo por `id` (`productoId`, `productoIds`) | El SKU no es único en el esquema del ERP; hacerlo único cambiaría el catálogo. Alternativa rechazada: aceptar `sku` con un error de ambigüedad |
+| Referencias | Una referencia para el modificador y otra para cada opción, única dentro de su modificador; la línea nombra las dos | Dos modificadores pueden repetir el nombre de una opción sin choque, y el ERP valida que la opción sea de ese modificador |
+| `descripcion` de la línea | Se acepta: texto libre que sale en el comprobante, distinto de `notas` | Un dato que debe verse en el comprobante no cabe en `notas`, que nunca se imprime ahí |
+| Revisión con abonos | Se acepta; el saldo es el nuevo total menos lo pagado | El cobro es del ERP y el cliente no debe quedar bloqueado por un abono |
+| Revisión con comprobante | `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas |
+| Línea ausente de la revisión | Se elimina en el ERP | El cuerpo es el estado completo; el historial vive en el cliente |
+| Revisión repetida con otra referencia | `409 REVISION_EN_CONFLICTO` | Ver la tabla de 5.3 |
+| Modificador u opción inactivo en una línea nueva | `MODIFICADOR_INACTIVO`, `OPCION_INACTIVA` | Distingue un catálogo desactivado de una sincronización que falta |
+| Límites | Los de «Límites» (§3); los que dependen del comprobante electrónico, a confirmar con FactPro | El repositorio no documenta el límite del proveedor |
+| Precio | La API siempre respeta `precioUnitario`; el ERP no calcula precios por la API | El cliente es dueño de su regla de precio; el cálculo por catálogo es solo del POS, con sesión de usuario |

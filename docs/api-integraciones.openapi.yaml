@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: API de integraciones del ERP
-  version: v1-borrador
+  version: v1
   description: |
     Contrato que un cliente de API externo usa para escribir en el ERP: sincronizar modificadores, crear un
     pedido con sus líneas y modificadores, y reemplazar las líneas de un pedido.
@@ -20,8 +20,7 @@ info:
     Los ejemplos con datos de un cliente concreto (restaurante, o un cliente que fija el precio con reglas
     propias) son datos del cliente, no conceptos del ERP.
 
-    Documento hermano: `api-integraciones.md`. Este archivo es borrador y puede cambiar con las preguntas
-    abiertas de ese documento.
+    Documento hermano: `api-integraciones.md`; ambos dicen lo mismo.
 servers:
   - url: /api/integrations/v1
     description: Base relativa al dominio del ERP
@@ -67,10 +66,8 @@ paths:
                     "maximo": 1,
                     "activo": true,
                     "orden": 1,
-                    "productos": [
-                      {
-                        "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                      }
+                    "productoIds": [
+                      "7c1d2e44-0000-0000-0000-00000000c001"
                     ],
                     "opciones": [
                       {
@@ -105,10 +102,8 @@ paths:
                     "maximo": 1,
                     "activo": true,
                     "orden": 2,
-                    "productos": [
-                      {
-                        "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                      }
+                    "productoIds": [
+                      "7c1d2e44-0000-0000-0000-00000000c001"
                     ]
                   }
               clienteConOpciones:
@@ -119,10 +114,8 @@ paths:
                     "maximo": 1,
                     "activo": true,
                     "orden": 1,
-                    "productos": [
-                      {
-                        "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                      }
+                    "productoIds": [
+                      "5b2e0c11-0000-0000-0000-00000000aaaa"
                     ],
                     "opciones": [
                       {
@@ -157,10 +150,8 @@ paths:
                     "maximo": 1,
                     "activo": true,
                     "orden": 2,
-                    "productos": [
-                      {
-                        "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                      }
+                    "productoIds": [
+                      "5b2e0c11-0000-0000-0000-00000000aaaa"
                     ]
                   }
       responses:
@@ -257,10 +248,6 @@ paths:
           $ref: '#/components/responses/Prohibido'
         '404':
           $ref: '#/components/responses/NoEncontrado'
-        '409':
-          $ref: '#/components/responses/Conflicto'
-        '422':
-          $ref: '#/components/responses/ReglaIncumplida'
         '500':
           $ref: '#/components/responses/ErrorInterno'
         '503':
@@ -297,9 +284,7 @@ paths:
                     "lineas": [
                       {
                         "referenciaExterna": "lin-1",
-                        "producto": {
-                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                        },
+                        "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
                         "notas": "sin cebolla, bien picante",
                         "cantidad": 2,
                         "precioUnitario": "29.50",
@@ -322,9 +307,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "lin-2",
-                        "producto": {
-                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                        },
+                        "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
                         "cantidad": 1,
                         "precioUnitario": "25.00",
                         "modificadores": [
@@ -337,9 +320,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "lin-3",
-                        "producto": {
-                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                        },
+                        "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
                         "cantidad": 1,
                         "precioUnitario": "23.00",
                         "modificadores": [
@@ -366,9 +347,7 @@ paths:
                     "lineas": [
                       {
                         "referenciaExterna": "det-1",
-                        "producto": {
-                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                        },
+                        "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
                         "descripcion": "Camiseta sublimado Dry",
                         "notas": "Entregar en bolsa individual",
                         "cantidad": 6,
@@ -387,9 +366,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "det-2",
-                        "producto": {
-                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                        },
+                        "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
                         "descripcion": "Camiseta sublimado Dry",
                         "cantidad": 16,
                         "precioUnitario": "38.00",
@@ -407,9 +384,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "det-3",
-                        "producto": {
-                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                        },
+                        "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
                         "descripcion": "Camiseta sublimado Dry",
                         "cantidad": 4,
                         "precioUnitario": "43.00",
@@ -650,12 +625,13 @@ paths:
         Reemplaza las líneas y el total de un pedido creado por esta API. El cuerpo es el estado
         completo de las líneas: se emparejan por `lineas[].referenciaExterna`; las existentes se actualizan,
         las nuevas se crean y las ausentes se eliminan. Un modificador u opción inactivo se acepta solo en
-        una línea que ya lo tenía. Una sola transacción con el pedido bloqueado: ante cualquier error no
+        una línea que ya lo tenía; en una línea nueva responde 422 `MODIFICADOR_INACTIVO` u `OPCION_INACTIVA`. Una sola transacción con el pedido bloqueado: ante cualquier error no
         cambia nada.
 
         Idempotencia: misma `revisionReferencia` y `revisionNumero` que la aplicada responde 200 con el
         estado actual (`reutilizado: true`). Un `revisionNumero` menor al aplicado responde 409
-        `REVISION_OBSOLETA`. Un pedido con comprobante emitido responde 409 `PEDIDO_CON_COMPROBANTE`.
+        `REVISION_OBSOLETA`; el mismo número con otra `revisionReferencia` (o la misma referencia con otro
+        número) responde 409 `REVISION_EN_CONFLICTO`. Un pedido con comprobante emitido responde 409 `PEDIDO_CON_COMPROBANTE`.
         Con abonos ya cobrados la revisión se acepta y el saldo es el nuevo total menos lo pagado.
       parameters:
         - name: referenciaExterna
@@ -680,9 +656,7 @@ paths:
                     "lineas": [
                       {
                         "referenciaExterna": "lin-1",
-                        "producto": {
-                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                        },
+                        "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
                         "notas": "sin cebolla, bien picante",
                         "cantidad": 3,
                         "precioUnitario": "29.50",
@@ -705,9 +679,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "lin-3",
-                        "producto": {
-                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                        },
+                        "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
                         "cantidad": 1,
                         "precioUnitario": "23.00",
                         "modificadores": [
@@ -724,9 +696,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "lin-4",
-                        "producto": {
-                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
-                        },
+                        "productoId": "7c1d2e44-0000-0000-0000-00000000c001",
                         "cantidad": 1,
                         "precioUnitario": "26.00",
                         "modificadores": [
@@ -753,9 +723,7 @@ paths:
                     "lineas": [
                       {
                         "referenciaExterna": "det-1",
-                        "producto": {
-                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                        },
+                        "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
                         "descripcion": "Camiseta sublimado Dry",
                         "notas": "Entregar en bolsa individual",
                         "cantidad": 6,
@@ -774,9 +742,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "det-2",
-                        "producto": {
-                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                        },
+                        "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
                         "descripcion": "Camiseta sublimado Dry",
                         "cantidad": 16,
                         "precioUnitario": "38.00",
@@ -794,9 +760,7 @@ paths:
                       },
                       {
                         "referenciaExterna": "det-3",
-                        "producto": {
-                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
-                        },
+                        "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
                         "descripcion": "Camiseta sublimado Dry",
                         "cantidad": 5,
                         "precioUnitario": "43.00",
@@ -1094,7 +1058,7 @@ components:
                   codigo: NO_ENCONTRADO
                   mensaje: Producto inexistente en la empresa
     Conflicto:
-      description: Conflicto de estado o de referencia
+      description: Conflicto de estado
       content:
         application/json:
           schema:
@@ -1110,11 +1074,11 @@ components:
                 error:
                   codigo: PEDIDO_CON_COMPROBANTE
                   mensaje: El pedido ya tiene un comprobante emitido
-            referenciaEnUso:
+            revisionEnConflicto:
               value:
                 error:
-                  codigo: REFERENCIA_EN_USO
-                  mensaje: La referencia de la opción ya pertenece a otro modificador
+                  codigo: REVISION_EN_CONFLICTO
+                  mensaje: Ya hay una revisión con ese número y otra referencia
     ReglaIncumplida:
       description: Regla de negocio incumplida
       content:
@@ -1175,30 +1139,19 @@ components:
       pattern: '^\d+\.\d{2}$'
       description: Texto decimal con exactamente dos decimales, punto como separador, mayor o igual a cero
       examples: ['33.00']
-    ProductoRef:
-      description: Producto de la empresa, por `id` o por `sku`. Un `sku` que coincide con más de un producto responde 422 `SKU_AMBIGUO`. Un producto oculto del POS se puede referenciar
-      oneOf:
-        - type: object
-          required: [id]
-          properties:
-            id:
-              type: string
-              format: uuid
-        - type: object
-          required: [sku]
-          properties:
-            sku:
-              type: string
     OpcionRequest:
       type: object
       required: [referenciaExterna, nombre, costo]
       properties:
         referenciaExterna:
           type: string
-          description: Única en la empresa, entre las opciones de todos los modificadores. Repetida dentro del cuerpo responde 400; ya usada por una opción de otro modificador responde 409 `REFERENCIA_EN_USO`
+          maxLength: 100
+          description: Única dentro de este modificador; repetida en el cuerpo responde 400. Dos modificadores distintos pueden usar la misma referencia de opción
         nombre:
           type: string
           minLength: 1
+          maxLength: 100
+          description: Máximo conservador, a confirmar con FactPro
         costo:
           $ref: '#/components/schemas/Importe'
         activo:
@@ -1210,7 +1163,7 @@ components:
           default: 0
     ModificadorRequest:
       type: object
-      required: [nombre, productos]
+      required: [nombre, productoIds]
       properties:
         companyId:
           type: string
@@ -1219,12 +1172,15 @@ components:
         nombre:
           type: string
           minLength: 1
+          maxLength: 100
+          description: Máximo conservador, a confirmar con FactPro
         costo:
           $ref: '#/components/schemas/Importe'
           description: Obligatorio si no hay `opciones`. Con `opciones` responde 400 `COSTO_Y_OPCIONES`
         opciones:
           type: array
           minItems: 1
+          maxItems: 50
           items:
             $ref: '#/components/schemas/OpcionRequest'
           description: Obligatorio si no hay `costo`. Una opción que existía y no viene se desactiva, no se borra
@@ -1245,11 +1201,13 @@ components:
         orden:
           type: integer
           default: 0
-        productos:
+        productoIds:
           type: array
+          maxItems: 500
           items:
-            $ref: '#/components/schemas/ProductoRef'
-          description: Productos a los que se asigna; puede ser `[]`. Reemplaza las asignaciones de este modificador
+            type: string
+            format: uuid
+          description: '`id` de los productos a los que se asigna; puede ser `[]`. Reemplaza las asignaciones de este modificador. Un producto oculto del POS se puede asignar; inexistente en la empresa responde 404'
       oneOf:
         - required: [costo]
         - required: [opciones]
@@ -1296,10 +1254,10 @@ components:
       properties:
         modificadorReferencia:
           type: string
-          description: Referencia de un modificador ya sincronizado. Inexistente o inactivo en una línea nueva responde 422 `MODIFICADOR_DESCONOCIDO`
+          description: Referencia de un modificador ya sincronizado. Inexistente responde 422 `MODIFICADOR_DESCONOCIDO`; inactivo en una línea nueva, 422 `MODIFICADOR_INACTIVO`
         opcionReferencia:
           type: string
-          description: Obligatoria si el modificador tiene opciones (`OPCION_REQUERIDA`); prohibida si no tiene (`OPCION_NO_APLICA`). Inexistente o inactiva en una línea nueva responde 422 `OPCION_DESCONOCIDA`
+          description: Obligatoria si el modificador tiene opciones (`OPCION_REQUERIDA`); prohibida si no tiene (`OPCION_NO_APLICA`). Inexistente en ese modificador responde 422 `OPCION_DESCONOCIDA`; inactiva en una línea nueva, 422 `OPCION_INACTIVA`
         cantidad:
           type: integer
           minimum: 1
@@ -1307,16 +1265,20 @@ components:
           description: Veces que se elige
     LineaRequest:
       type: object
-      required: [referenciaExterna, producto, cantidad, precioUnitario]
+      required: [referenciaExterna, productoId, cantidad, precioUnitario]
       properties:
         referenciaExterna:
           type: string
+          maxLength: 100
           description: Única dentro del pedido; repetida responde 400
-        producto:
-          $ref: '#/components/schemas/ProductoRef'
+        productoId:
+          type: string
+          format: uuid
+          description: '`id` de un producto de la empresa; un producto oculto del POS se puede referenciar. Se referencia solo por `id`. Inexistente responde 404'
         descripcion:
           type: string
-          description: Texto libre que se muestra en el comprobante junto al producto
+          maxLength: 200
+          description: Texto libre que sale en el comprobante junto al nombre del producto; distinto de `notas`. Máximo conservador, a confirmar con FactPro
         notas:
           type: string
           maxLength: 200
@@ -1330,6 +1292,7 @@ components:
           description: El ERP lo guarda tal cual; no suma costos ni recalcula
         modificadores:
           type: array
+          maxItems: 20
           items:
             $ref: '#/components/schemas/ModificadorElegidoRequest'
     PedidoCrearRequest:
@@ -1357,6 +1320,7 @@ components:
         lineas:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: '#/components/schemas/LineaRequest'
     PedidoReemplazarLineasRequest:
@@ -1373,13 +1337,14 @@ components:
         revisionNumero:
           type: integer
           minimum: 1
-          description: Número de la revisión; crece con cada revisión. Menor al aplicado responde 409 `REVISION_OBSOLETA`
+          description: Número de la revisión; crece con cada revisión. Menor al aplicado responde 409 `REVISION_OBSOLETA`; igual al aplicado con otra `revisionReferencia`, 409 `REVISION_EN_CONFLICTO`
         total:
           $ref: '#/components/schemas/ImporteNoNegativo'
           description: Debe igualar la suma de `cantidad` × `precioUnitario` de las líneas; si no, 422 `TOTAL_NO_COINCIDE`
         lineas:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: '#/components/schemas/LineaRequest'
           description: Estado completo de las líneas; mismas reglas que en `POST /orders`
@@ -1479,15 +1444,16 @@ components:
                 - EMPRESA_NO_PERMITIDA
                 - NO_ENCONTRADO
                 - REVISION_OBSOLETA
+                - REVISION_EN_CONFLICTO
                 - PEDIDO_CON_COMPROBANTE
-                - REFERENCIA_EN_USO
                 - MODIFICADOR_DESCONOCIDO
+                - MODIFICADOR_INACTIVO
                 - OPCION_DESCONOCIDA
+                - OPCION_INACTIVA
                 - OPCION_REQUERIDA
                 - OPCION_NO_APLICA
                 - TOTAL_NO_COINCIDE
                 - PRECIO_INVALIDO
-                - SKU_AMBIGUO
                 - CANTIDAD_INVALIDA
                 - ERROR_INTERNO
                 - INTEGRACION_NO_CONFIGURADA

@@ -1,8 +1,11 @@
 # Modificadores de producto y API de integraciones
 
-Borrador para revisión del founder. No hay código ni migraciones. Cubre dos usos con un solo modelo:
+Diseño de los modificadores de producto y de la API de integraciones. Cubre dos usos con un solo modelo:
 restaurante (el ERP suma el costo de lo elegido al precio del producto) y una integración externa que
 fija el precio unitario (el ERP lo respeta). Todo lleva `companyId`.
+
+Está aprobado pero **todavía no está implementado**: el esquema, las rutas y las pantallas de este documento
+no existen aún en el código. Lo que el ERP aún debe decidir está en «Decisiones pendientes del ERP» (§12).
 
 ## Contexto y principio
 
@@ -22,10 +25,9 @@ Por ahora hay **una sola integración y una sola empresa**, configuradas con var
 (§3). No hay tablas de clientes de API, permisos ni alcance por cliente.
 
 El contrato de la API para el cliente externo está en [`api-integraciones.md`](api-integraciones.md)
-(y su OpenAPI); este documento es el análisis de diseño.
-
-Fuentes leídas: `docs/product-mvp-restaurante.md`, `docs/tech-validation-restaurante.md`,
-`prisma/schema.prisma` y el código citado en cada sección.
+(y su OpenAPI, [`api-integraciones.openapi.yaml`](api-integraciones.openapi.yaml)); este documento es el
+diseño del ERP. Contexto previo: [`product-mvp-restaurante.md`](product-mvp-restaurante.md) y
+[`tech-validation-restaurante.md`](tech-validation-restaurante.md).
 
 ## 1. Resumen de la recomendación
 
@@ -42,6 +44,7 @@ Fuentes leídas: `docs/product-mvp-restaurante.md`, `docs/tech-validation-restau
 | Edición de lo gestionado | **Bloquear en el servidor** a los usuarios; solo la edita la integración | Evita sobrescrituras silenciosas |
 | Autenticación | Token fijo en `INTEGRATION_API_TOKEN` y empresa única en `INTEGRATION_COMPANY_ID` (variables de entorno del ERP) | Una sola integración y una sola empresa; sin tablas de clientes ni permisos (§3) |
 | Rutas | API genérica `/api/integrations/v1` con tres escrituras, idempotentes por `referenciaExterna` | Un reintento nunca duplica |
+| Precio por la API | La API siempre respeta `precioUnitario`; el ERP no calcula precios por ella | El cliente es dueño de su regla de precio; el cálculo por catálogo es solo del POS (§6) |
 | Cobro y comprobante | Flujo normal del ERP, no la API | Un pedido de API debe cobrarse y facturarse igual que uno del POS; el código de hoy no lo permite todavía (§7.4) |
 | Unidad de la opción | Sin unidad: `quantity` entera, sin `unitType` | Los modificadores no se pesan ni descuentan stock (§4) |
 
@@ -74,8 +77,7 @@ Vocabulario del modelo, la API y la UI:
 | Opción de un modificador | `ModifierOption` | `opcion` | «Opción» |
 | Importe que suma o resta | `cost` | `costo` | «Costo» |
 
-Los borradores del restaurante llamaban `priceAdjustment` al importe y `Modifier` al conjunto de
-opciones; aquí el importe se llama `cost` en todo el modelo.
+El importe se llama `cost` en todo el modelo.
 
 ### Integración: configuración y marca de lo gestionado
 
@@ -94,7 +96,7 @@ alta de clientes: la integración se configura con variables de entorno del ERP.
 | Sin `INTEGRATION_API_TOKEN` o sin `INTEGRATION_COMPANY_ID` configurados, **toda ruta responde `503 INTEGRACION_NO_CONFIGURADA`** y no ejecuta nada. Alternativa rechazada: `401` | Un `401` sería idéntico a «token incorrecto» y esconde un error de despliegue; el `503` dice que el servicio no está disponible y que el cliente no debe tocar su token. En ambos casos la ruta nunca queda abierta |
 | El cliente **no envía** `companyId`; el ERP usa `INTEGRATION_COMPANY_ID`. Si el cuerpo trae `companyId` y es distinto, `403 EMPRESA_NO_PERMITIDA` | Con una sola empresa el campo solo tiene un valor válido y es una forma más de fallar. Si se envía igual, un valor distinto nunca se ignora en silencio, que escribiría en otra empresa de la que el cliente cree. Alternativa rechazada: `companyId` obligatorio en el cuerpo; añadirlo después como campo opcional es compatible hacia atrás y quitarlo después no |
 | La fila gestionada por la integración se marca con **`externalRef` no nulo**. Alternativa rechazada: un booleano `managedExternally` más `externalRef` | Una sola columna dice lo mismo: no puede haber marca sin referencia ni referencia sin marca. La restricción única ignora los nulos, así que lo creado en el ERP no choca. El bloqueo es `externalRef IS NOT NULL`, encapsulado en una función única del dominio |
-| Unicidad por (`companyId`, `externalRef`) en modificador, opción y pedido; en la línea, por (`orderId`, `externalRef`) | La línea no tiene `companyId` propio; su pedido ya es único por empresa |
+| Unicidad: modificador y pedido por (`companyId`, `externalRef`); opción por (`modifierId`, `externalRef`); línea por (`orderId`, `externalRef`) | La opción y la línea no necesitan `companyId` para ser únicas: su modificador y su pedido ya lo son por empresa. Dos modificadores pueden repetir la referencia de una opción |
 | Rotación del token: cambiar la variable en el ERP y en el cliente y redesplegar ambos (§10, riesgos) | No hay tabla de tokens que administrar |
 
 ### Modificadores
@@ -138,7 +140,7 @@ model ModifierOption {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  @@unique([companyId, externalRef])
+  @@unique([modifierId, externalRef])
   @@index([companyId, modifierId, active])
   // En SQL de la migración: índice único parcial, una sola opción implícita activa por modificador.
 }
@@ -210,9 +212,9 @@ cada ramificación de §5 y de §6.
 | En el modificador sin opciones, `minSelect = 1` significa que la venta lo incluye siempre | Cubre un cargo obligatorio sin otro mecanismo |
 | El costo cero o negativo es válido; en `CATALOG` el precio unitario resultante no puede ser negativo (`422 PRECIO_INVALIDO`) | Un costo negativo es un descuento, pero el total de la línea nunca es negativo |
 | `externalRef` nulo = lo administra el ERP; no nulo = lo gestiona la integración (§3); sin enum de orígenes | El ERP no conoce el dominio de la integración: solo sabe que la fila viene de fuera |
-| `externalRef` único por (`companyId`, `externalRef`) en modificador, opción y pedido | Con una sola integración basta la empresa; Postgres permite varias filas con `externalRef` nulo, así que lo creado en el ERP no choca |
-| La línea envía la referencia del modificador **y** la de la opción; una referencia de opción ya usada por otro modificador responde `409 REFERENCIA_EN_USO` | La referencia de opción es única por empresa, y enviar ambas permite validar que la opción es de ese modificador |
-| `minSelect`/`maxSelect` en lugar de `required` + `multiSelect` de los borradores del restaurante | Con dos enteros se expresan obligatorio, elección única, múltiple y «hasta 2» |
+| `externalRef` único por (`companyId`, `externalRef`) en modificador y pedido, y por (`modifierId`, `externalRef`) en la opción | Con una sola integración basta la empresa; Postgres permite varias filas con `externalRef` nulo, así que lo creado en el ERP no choca |
+| La línea envía la referencia del modificador **y** la de la opción, única dentro de su modificador | Dos modificadores pueden repetir el nombre de una opción sin choque, y el ERP valida que la opción sea de ese modificador |
+| `minSelect`/`maxSelect` en lugar de `required` + `multiSelect` | Con dos enteros se expresan obligatorio, elección única, múltiple y «hasta 2» |
 | `OrderItemModifier.modifierId`/`optionId` sin clave foránea | La copia debe sobrevivir a cualquier cambio del catálogo, incluso a su borrado |
 | `OrderItemModifier.quantity` | Doble queso (o dos unidades de lo mismo) son una elección con cantidad 2, no dos filas |
 | `ModifierOption` con baja lógica (`active`) y `Restrict` en las claves | Se desactiva, no se borra |
@@ -232,7 +234,7 @@ alcance.
 
 | Decisión | Razón |
 | --- | --- |
-| `OrderItem.description` | Texto libre y congelado del cliente que el comprobante muestra junto al producto (pregunta 3) |
+| `OrderItem.description` | Texto libre y congelado del cliente (máximo 200 caracteres) que el comprobante muestra junto al producto; distinto de `notes`, que nunca va al comprobante |
 | `clientRevisionRef`/`clientRevision` en `Order` | La integración numera sus revisiones del pedido; el ERP solo las compara |
 
 Índices: los de las tablas anteriores; todo acceso filtra por `companyId`. No se indexa `modifiersKey`: la
@@ -337,14 +339,14 @@ El precio lo decide **quién llama y con qué credencial**, no un campo suelto:
 | Origen de la venta | `priceSource` | Qué hace el ERP |
 | --- | --- | --- |
 | Usuario con sesión (POS, mesas, rondas) | `CATALOG` | Ignora cualquier importe del cliente. Lee `Product.price` y las opciones de la base, valida y suma `cost × quantity` |
-| Integración con su token | `PROVIDED` | Respeta `precioUnitario`. No suma costos ni recalcula nada |
+| Integración con su token | `PROVIDED` | Respeta `precioUnitario`. No suma costos ni recalcula nada. La API no tiene modo de que el ERP calcule el precio: el cálculo por catálogo es solo del POS |
 
 | Regla | Razón |
 | --- | --- |
 | `PROVIDED` solo se acepta con el token de la integración; ninguna acción de sesión acepta un precio | Un cajero no debe fijar precios; hoy mesas y rondas ya releen el precio de la base y se conserva |
 | En `CATALOG` se valida que cada modificador esté activo y asignado al producto, que la opción elegida esté activa y sea de ese modificador, que un modificador con opciones lleve opción y uno sin opciones no, y que se cumplan `minSelect`/`maxSelect` | La venta no debe llevar elecciones que el producto no ofrece |
 | En `PROVIDED` se valida que el modificador exista (con `externalRef`) y que la opción, si el modificador tiene, sea suya; no se validan asignación ni mínimos | Esas reglas son de la integración; el ERP no sabe cuál rompe un cambio |
-| En `PROVIDED`, un modificador u opción inactivo se acepta solo si esa línea ya lo tenía (misma `externalRef` de línea) | Una revisión que no toca esa línea no debe fallar porque se desactivó después |
+| En `PROVIDED`, un modificador u opción inactivo se acepta solo si esa línea ya lo tenía (misma `externalRef` de línea); en una línea nueva responde `422 MODIFICADOR_INACTIVO` u `OPCION_INACTIVA`, distintos de `*_DESCONOCIDO` | Una revisión que no toca esa línea no debe fallar porque se desactivó después; y el cliente distingue una sincronización que falta de un catálogo desactivado |
 | En `PROVIDED`, `precioUnitario` es ≥ 0 con dos decimales y el `total` recibido iguala Σ(`cantidad` × `precioUnitario`) | El ERP no recalcula, pero detecta un total que no cuadra con sus líneas |
 | El descuento por línea no se usa en pedidos `PROVIDED` (`discountAmount = 0`) | Todo ajuste comercial ya viene en el precio |
 | La UI muestra el costo de lo elegido solo si `priceSource = CATALOG` y es distinto de cero | En `PROVIDED` no suma al precio y mostrarlo confundiría |
@@ -353,8 +355,7 @@ El precio lo decide **quién llama y con qué credencial**, no un campo suelto:
 
 Rutas bajo `/api/integrations/v1/...` con `Authorization: Bearer <token>`. La autenticación es un token fijo
 y una única empresa, leídos de variables de entorno del ERP (§3): no hay clientes registrados, permisos ni
-alcance por cliente. Los nombres de ruta y campo son la propuesta inicial; los fija el ERP. Los importes
-viajan como texto decimal con dos decimales.
+alcance por cliente. Los importes viajan como texto decimal con dos decimales.
 
 Reglas comunes:
 
@@ -362,7 +363,8 @@ Reglas comunes:
 | --- | --- |
 | Toda ruta exige el token correcto; la empresa es siempre `INTEGRATION_COMPANY_ID` y el cuerpo no la envía (si la envía y es distinta: `403`) | Una sola integración y una sola empresa |
 | La API solo crea y actualiza filas con `externalRef` (las que ella creó); nunca toca lo creado en el ERP | Lo gestionado por la integración se distingue por `externalRef` |
-| El producto se referencia por `id` o por `sku`; el SKU no es único en el esquema, así que un SKU repetido responde `422 SKU_AMBIGUO` | No se adivina entre productos |
+| El producto se referencia solo por `id` | El SKU no es único en el esquema; hacerlo único cambiaría el catálogo. Alternativa rechazada: aceptar `sku` con un error de ambigüedad |
+| Los límites de largo y de cantidad (nombres, `descripcion`, líneas por petición) son los de [`api-integraciones.md`](api-integraciones.md) | Un solo lugar; los que dependen del comprobante electrónico están a confirmar con FactPro |
 | Un producto oculto del POS (`hidden`) se puede referenciar | `hidden` solo afecta al listado del POS |
 | `cantidad` respeta la unidad del producto: entera si es `UNIT`, decimal si es `KG`; si no, `422 CANTIDAD_INVALIDA` | La unidad sale del producto, como hoy |
 | `notas` (opcional, máximo 200) se guarda en `OrderItem.notes`; no afecta precio ni identidad | La nota libre sigue existiendo junto a los modificadores |
@@ -375,7 +377,7 @@ ilustra en §9.1.
 Formato de error común:
 
 ```json
-{ "error": { "codigo": "OPCION_DESCONOCIDA", "mensaje": "Texto para mostrar", "detalle": [{ "campo": "lineas[1].modificadores[0].opcionReferencia", "valor": "talla-77" }] } }
+{ "error": { "codigo": "OPCION_DESCONOCIDA", "mensaje": "Texto para mostrar", "detalle": [{ "campo": "lineas[1].modificadores[0].opcionReferencia", "valor": "opc-77" }] } }
 ```
 
 | HTTP | Cuándo | `codigo` de ejemplo |
@@ -384,8 +386,8 @@ Formato de error común:
 | 401 | Token ausente o distinto del configurado | `NO_AUTENTICADO` |
 | 403 | `companyId` del cuerpo distinto de `INTEGRATION_COMPANY_ID` | `EMPRESA_NO_PERMITIDA` |
 | 404 | Pedido, cliente, vendedor o producto inexistente en esa empresa | `NO_ENCONTRADO` |
-| 409 | Conflicto de estado o de referencia | `REVISION_OBSOLETA`, `PEDIDO_CON_COMPROBANTE`, `REFERENCIA_EN_USO` |
-| 422 | Regla de negocio incumplida | `MODIFICADOR_DESCONOCIDO`, `OPCION_DESCONOCIDA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `SKU_AMBIGUO`, `CANTIDAD_INVALIDA` |
+| 409 | Conflicto de estado | `REVISION_OBSOLETA`, `REVISION_EN_CONFLICTO`, `PEDIDO_CON_COMPROBANTE` |
+| 422 | Regla de negocio incumplida | `MODIFICADOR_DESCONOCIDO`, `MODIFICADOR_INACTIVO`, `OPCION_DESCONOCIDA`, `OPCION_INACTIVA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `CANTIDAD_INVALIDA` |
 | 5xx | Fallo del ERP; el resultado es dudoso | `ERROR_INTERNO` |
 | 503 | Token o empresa de la integración sin configurar en el ERP; no se ejecutó nada | `INTEGRACION_NO_CONFIGURADA` |
 
@@ -408,7 +410,7 @@ Ejemplo con opciones (datos del cliente): `PUT /api/integrations/v1/modifiers/mo
   "maximo": 1,
   "activo": true,
   "orden": 1,
-  "productos": [{ "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }],
+  "productoIds": ["5b2e0c11-0000-0000-0000-00000000aaaa"],
   "opciones": [
     { "referenciaExterna": "talla-10", "nombre": "10", "costo": "-5.00", "activo": true, "orden": 1 },
     { "referenciaExterna": "talla-m", "nombre": "M", "costo": "0.00", "activo": true, "orden": 2 },
@@ -444,7 +446,7 @@ Ejemplo sin opciones (datos del cliente): `PUT /api/integrations/v1/modifiers/mo
   "maximo": 1,
   "activo": true,
   "orden": 2,
-  "productos": [{ "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }]
+  "productoIds": ["5b2e0c11-0000-0000-0000-00000000aaaa"]
 }
 ```
 
@@ -461,8 +463,8 @@ En el ERP quedó una opción implícita con ese costo; la respuesta no la muestr
 | `activo: false` en el modificador lo desactiva; no hay `DELETE` | Desactivar, no borrar |
 | `productos` reemplaza las asignaciones **de ese modificador** | Las asignaciones de un modificador gestionado las manda la integración |
 | La misma petición dos veces responde `200` con el mismo contenido | Idempotencia por `referenciaExterna` |
-| Una `referenciaExterna` de opción repetida dentro del mismo cuerpo: `400`; ya usada por una opción de otro modificador: `409 REFERENCIA_EN_USO` | La referencia de opción es única por empresa |
-| Un producto de otra empresa o inexistente: `404` | Aislamiento por empresa |
+| Una `referenciaExterna` de opción repetida dentro del mismo cuerpo: `400`; la misma referencia en otro modificador es válida | La referencia de opción es única dentro de su modificador |
+| Un producto (`productoIds`) de otra empresa o inexistente: `404` | Aislamiento por empresa |
 | `costo` con más de dos decimales o no numérico: `400`; cero y negativo son válidos | Evita redondeos silenciosos; un costo negativo es un descuento |
 
 En pedidos `PROVIDED` el costo es informativo (§6); se sincroniza igual para que el detalle del
@@ -486,7 +488,7 @@ Ejemplo (datos del cliente):
   "lineas": [
     {
       "referenciaExterna": "det-1",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "notas": "Entregar en bolsa individual",
       "cantidad": 6,
@@ -498,7 +500,7 @@ Ejemplo (datos del cliente):
     },
     {
       "referenciaExterna": "det-2",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "cantidad": 16,
       "precioUnitario": "38.00",
@@ -509,7 +511,7 @@ Ejemplo (datos del cliente):
     },
     {
       "referenciaExterna": "det-3",
-      "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" },
+      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
       "descripcion": "Camiseta sublimado Dry",
       "cantidad": 4,
       "precioUnitario": "43.00",
@@ -556,7 +558,7 @@ Respuesta `201` (se muestra una línea; las otras tienen el mismo formato):
 | --- | --- |
 | Idempotencia: si ya existe un pedido con esa `referenciaExterna`, responde `200` con `reutilizado: true` y el pedido actual, sin crear nada ni comparar el cuerpo | Un reintento devuelve lo ya creado; los cambios van por 7.3 |
 | Cada línea guarda su `referenciaExterna` (única por pedido) | Permite que 7.3 actualice una línea concreta |
-| Modificador inexistente: `422 MODIFICADOR_DESCONOCIDO`; opción inexistente en ese modificador: `422 OPCION_DESCONOCIDA`; todas las faltantes en una sola respuesta; no se crea nada | El pedido nunca referencia algo inexistente; el cliente sincroniza primero y reintenta |
+| Modificador inexistente: `422 MODIFICADOR_DESCONOCIDO`; opción inexistente en ese modificador: `422 OPCION_DESCONOCIDA`; modificador u opción inactivo: `422 MODIFICADOR_INACTIVO` / `OPCION_INACTIVA`; todos los problemas en una sola respuesta; no se crea nada | El pedido nunca referencia algo inexistente ni inactivo; el cliente sincroniza primero y reintenta |
 | Modificador con opciones sin `opcionReferencia`: `422 OPCION_REQUERIDA`; sin opciones y con `opcionReferencia`: `422 OPCION_NO_APLICA` | La elección debe coincidir con la forma del modificador |
 | `total` distinto de Σ(`cantidad` × `precioUnitario`): `422 TOTAL_NO_COINCIDE` | Detecta un cálculo roto del cliente sin recalcularlo |
 | Una sola transacción: pedido, líneas y copias de modificadores | Nunca queda un pedido a medias |
@@ -576,11 +578,11 @@ Ejemplo (datos del cliente):
   "revisionNumero": 2,
   "total": "1021.00",
   "lineas": [
-    { "referenciaExterna": "det-1", "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }, "descripcion": "Camiseta sublimado Dry", "cantidad": 6, "precioUnitario": "33.00",
+    { "referenciaExterna": "det-1", "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa", "descripcion": "Camiseta sublimado Dry", "cantidad": 6, "precioUnitario": "33.00",
       "modificadores": [{ "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-10", "cantidad": 1 }, { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }] },
-    { "referenciaExterna": "det-2", "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }, "descripcion": "Camiseta sublimado Dry", "cantidad": 16, "precioUnitario": "38.00",
+    { "referenciaExterna": "det-2", "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa", "descripcion": "Camiseta sublimado Dry", "cantidad": 16, "precioUnitario": "38.00",
       "modificadores": [{ "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-m", "cantidad": 1 }, { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }] },
-    { "referenciaExterna": "det-3", "producto": { "id": "5b2e0c11-0000-0000-0000-00000000aaaa" }, "descripcion": "Camiseta sublimado Dry", "cantidad": 5, "precioUnitario": "43.00",
+    { "referenciaExterna": "det-3", "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa", "descripcion": "Camiseta sublimado Dry", "cantidad": 5, "precioUnitario": "43.00",
       "modificadores": [{ "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-xl", "cantidad": 1 }, { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }] }
   ]
 }
@@ -593,13 +595,14 @@ Respuesta `200`: el pedido completo con el formato de 7.2 más `"revisionAplicad
 
 | Regla | Razón |
 | --- | --- |
-| Las líneas se emparejan por su `referenciaExterna`: se actualizan las que existen, se crean las nuevas y se eliminan las ausentes | El cuerpo es el estado completo de la revisión |
+| Las líneas se emparejan por su `referenciaExterna`: se actualizan las que existen, se crean las nuevas y las ausentes **se eliminan en el ERP** | El cuerpo es el estado completo de la revisión; el historial de revisiones vive en el cliente |
 | Misma `revisionReferencia` y `revisionNumero` que la aplicada: `200` con el estado actual | Idempotencia por referencia de revisión |
 | `revisionNumero` menor al aplicado: `409 REVISION_OBSOLETA` | Una petición vieja no debe pisar una revisión más nueva si llega tarde |
-| Pedido con comprobante emitido: `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas; se resuelve con el flujo de anulación del ERP (pregunta 5) |
+| Mismo `revisionNumero` con otra `revisionReferencia` (o la misma referencia con otro número): `409 REVISION_EN_CONFLICTO` | «Obsoleta» le diría al cliente que envíe una más nueva, y no es el caso: es un error de numeración del cliente que solo se corrige renumerando |
+| Pedido con comprobante emitido: `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas |
 | Misma transacción, con el pedido bloqueado, que recalcula `Order.total` con `recalculateOrderTotals` y verifica que cuadre con el `total` enviado (`422 TOTAL_NO_COINCIDE` si no) | Es el único punto que recalcula totales |
 | Solo pedidos creados por la API (con `externalRef`); uno creado en el ERP: `404` | La API no toca lo creado en el ERP |
-| Con abonos ya cobrados la revisión se acepta y el saldo pasa a ser el nuevo total menos lo pagado; el cliente lee el estado de pago por sus vistas | El cobro es del ERP; si el total baja de lo pagado, el sobrante lo resuelve el flujo del ERP (pregunta 6) |
+| Con abonos ya cobrados la revisión se acepta y el saldo pasa a ser el nuevo total menos lo pagado; el cliente lee el estado de pago por sus vistas | El cobro es del ERP. Si el total baja de lo pagado, está pendiente (§12) |
 
 ### 7.4 Cobro y comprobante: flujo normal del ERP, no la API
 
@@ -635,10 +638,10 @@ Que el pedido nazca sin caja **no** es un impedimento: `Order.cashShiftId` es op
 | --- | --- |
 | Cobro de un pedido existente sin sesión | Generaliza `payTable`: bloqueo de fila, total esperado, caja abierta, mismos medios de pago (efectivo, tarjeta, billetera, combinado) |
 | Pagos parciales | Un pago de monto positivo y no mayor al saldo; saldo = total − Σ pagos; `validatePayments` deja de exigir la igualdad con el total en este flujo |
-| Estado de pago parcial | Un valor nuevo (`PARTIAL`) en `OrderPaymentStatus`, o derivarlo de «pendiente con pagos». Recomiendo el valor nuevo; hay que revisar todo lo que compara `paymentStatus` (los archivos de §10) |
-| Comprobante | Se emite con el pago que lleva el saldo a cero, en la misma transacción, como hoy; boleta o factura y cliente se eligen ahí |
-| Caja y reportes | El cierre de caja suma los pagos de pedidos con abonos; las ventas siguen contándose al saldarse (pregunta 12) |
-| Pantalla de pedidos por cobrar | Lista pedidos pendientes o parciales sin sesión, con su saldo; el cajero elige uno y cobra |
+| Estado de pago parcial | Un valor nuevo (`PARTIAL`) en `OrderPaymentStatus`, o derivarlo de «pendiente con pagos». Se usa el valor nuevo: un estado explícito evita deducirlo de los pagos en cada consulta. Hay que revisar todo lo que compara `paymentStatus` (los archivos de §10) |
+| Comprobante | Se emite con el pago que lleva el saldo a cero, en la misma transacción, como hoy; boleta o factura y cliente se eligen ahí. Un abono no emite comprobante |
+| Caja y reportes | El cierre de caja suma los pagos de pedidos con abonos; las ventas siguen contándose al saldarse (el detalle está pendiente, §12) |
+| Pantalla de pedidos por cobrar | Lista pedidos pendientes o parciales sin sesión, con su saldo; el cajero elige uno y cobra (dónde vive esa pantalla está pendiente, §12) |
 | Prellenado | El cobro conserva vendedor y cliente del pedido y solo los cambia si el cajero lo decide |
 
 ## 8. Cómo se ven en el comprobante y en la UI del ERP
@@ -651,7 +654,7 @@ Que el pedido nazca sin caja **no** es un impedimento: `Order.cashShiftId` es op
 
 | Destino | Cómo se ve |
 | --- | --- |
-| Línea del comprobante electrónico (FactPro) | Un solo ítem por línea: nombre del producto + `description` + modificadores («Modificador: opción», o solo el nombre si no tiene opciones), con cantidad y precio unitario final |
+| Línea del comprobante electrónico (FactPro) | Un solo ítem por línea: nombre del producto + `description` + modificadores («Modificador: opción», o solo el nombre si no tiene opciones), con cantidad y precio unitario final. El largo máximo del texto del ítem está a confirmar con FactPro |
 | Ticket y PDF | El mismo texto, con los modificadores en sublíneas indentadas («+ Extra queso», «+ Salsas: Ají»; con cantidad, «+ Extra queso ×2») |
 | Costo de lo elegido | Solo con `priceSource = CATALOG` y distinto de cero, junto a la sublínea («+ Extra queso S/ 3.00», «− Sin papas S/ 2.00») |
 | Nota libre | No va al comprobante, como hoy |
@@ -681,7 +684,7 @@ deja una sobrescritura silenciosa en la siguiente sincronización; bloquear cues
 | Modificadores y opciones con `externalRef` no nulo | Campos deshabilitados; las acciones de servidor rechazan con «Lo administra una integración externa (<nombre>)» (sin el paréntesis si `INTEGRATION_NAME` no está configurada) |
 | Asignar o quitar un modificador gestionado de un producto desde el ERP | Bloqueado: las asignaciones las manda la integración |
 | Dónde se aplica | En la acción de servidor y en el repositorio, no solo en el formulario; la UI solo lo refleja |
-| Pedidos y líneas gestionados por la integración | Los usuarios no editan sus productos ni precios; sí pueden cobrarlos con los flujos normales; la cancelación está en la pregunta 4 |
+| Pedidos y líneas gestionados por la integración | Los usuarios no editan sus productos ni precios; sí pueden cobrarlos con los flujos normales; la cancelación está pendiente (§12) |
 | Un producto que solo vende la integración | El administrador puede ocultarlo del POS con `hidden`, que ya existe |
 
 ## 9. Ejemplos de punta a punta
@@ -824,7 +827,13 @@ Dinero y autorización primero, en `src/modifier/__TEST__/` y `src/order/__TEST_
 - el token se compara en tiempo constante, también con tokens de distinto largo
 - sin `companyId` en el cuerpo, todo se crea en `INTEGRATION_COMPANY_ID`
 - la API no actualiza modificadores ni pedidos creados en el ERP (sin `externalRef`)
-- una `referenciaExterna` de opción ya usada por otro modificador responde 409
+- la misma `referenciaExterna` de opción puede existir en dos modificadores y cada línea resuelve la de su modificador
+- un modificador u opción inactivo en una línea nueva responde `MODIFICADOR_INACTIVO` / `OPCION_INACTIVA`, y se acepta en una línea que ya lo tenía
+- una revisión con otra `revisionReferencia` y el mismo `revisionNumero` responde `REVISION_EN_CONFLICTO` y no cambia nada
+- una revisión con abonos cambia el saldo; con comprobante responde `PEDIDO_CON_COMPROBANTE`
+- una línea ausente de la revisión se elimina del pedido
+- los límites de largo y de cantidad de la API responden `400 SOLICITUD_INVALIDA`
+- referenciar un producto solo por `id`: un producto de otra empresa responde 404
 - crear dos veces el mismo pedido devuelve el original; revisión vieja responde 409
 - una actualización de líneas con total que no cuadra no cambia nada
 - rechaza una cantidad decimal en un producto por unidad y acepta decimales en uno por peso
@@ -841,58 +850,60 @@ Dinero y autorización primero, en `src/modifier/__TEST__/` y `src/order/__TEST_
 | Riesgo | Mitigación |
 | --- | --- |
 | Quedan lugares que fusionan por `productId` y suman líneas distintas | La lista de §5 sale de buscar `productId` y `quantity +`; la prueba de no fusión cubre carrito, mesa y rondas; revisar en el PR |
-| `productPrice` pasa a significar «precio final con modificadores» | Documentarlo en `docs/` al promover el borrador; es la razón de que los cálculos no cambien |
+| `productPrice` pasa a significar «precio final con modificadores» | Queda documentado aquí; es la razón de que los cálculos no cambien |
 | La opción implícita aparece donde no debe (listados, selector) | Todo acceso de UI y API filtra `implicit` y muestra «el costo del modificador»; probar ambos caminos |
 | Un restaurante reemplaza sus «extras» de texto por modificadores y la nota queda duplicada | La nota se mantiene; es decisión del negocio qué pasa a modificador (se asignan al producto cuando quiera) |
 | El nombre del producto en comprobantes se lee vivo, no copiado | Fuera de este alcance; los modificadores sí se copian. Conviene abrirlo como tarea aparte |
 | Reportes por producto (`src/dashboard`) pierden detalle si un cliente vende todo con un solo producto | Aceptable al inicio; si hace falta, reportar por `OrderItemModifier` o `description` |
 | Sobrescritura por edición manual | Bloqueo en servidor (§8) |
 | Un pedido llega antes que su modificador | `422 MODIFICADOR_DESCONOCIDO`; el cliente sincroniza primero |
-| Límite de longitud de la descripción en FactPro | Verificar con el proveedor antes de cerrar el formato de §8 |
+| Límites de largo del comprobante electrónico (FactPro) sin confirmar | La API usa límites conservadores (`api-integraciones.md`) marcados «a confirmar con FactPro»; subirlos después no rompe a ningún cliente |
 | El flujo de cobro de hoy no cobra en partes ni sin sesión | Es trabajo del ERP y hay que hacerlo antes de que un cliente de API venda de verdad (§7.4); sin él, los pedidos de API no se pueden cobrar |
-| El abono no entra en el cierre de caja ni en reportes mientras el pedido no esté `PAID` | Cambio explícito en caja y reportes (§7.4, pregunta 12) |
+| El abono no entra en el cierre de caja ni en reportes mientras el pedido no esté `PAID` | Cambio explícito en caja y reportes (§7.4); el detalle está pendiente (§12) |
 | Pedidos de API pendientes durante semanas contaminan listados de pendientes | Pantalla propia de pedidos por cobrar; no reutilizar la sesión de Para llevar |
 | Token fijo filtrado o que debe rotarse | **Rotación**: cambiar `INTEGRATION_API_TOKEN` en el ERP y en el cliente y redesplegar ambos; mientras los dos valores no coincidan, las peticiones responden 401. No hay expiración ni refresco: tratarlo como secreto y no guardarlo en el repositorio |
 | El ERP se despliega sin las variables de la integración | Las rutas responden 503 y no se abren; probar el despliegue con la variable ausente |
 | Una segunda integración o empresa exige volver a introducir clientes y alcance | Se acepta: hoy hay una sola. Añadir `companyId` opcional ya está previsto; migrar `externalRef` a un cliente sería un cambio posterior |
 | `Order.companyId` es nulo en datos antiguos | Las rutas nuevas la exigen y filtran por ella; no se corrigen los datos antiguos aquí |
 
-## 11. Preguntas abiertas para el founder
+## 11. Decisiones del contrato de la API
 
-1. **SKU del producto.** El producto lo crea el administrador y el cliente lo referencia por `id` o por
-   `sku`, pero el SKU no es único en el esquema. ¿La API acepta solo `id`, o se hace único el SKU por
-   empresa para poder usarlo?
-2. **Referencias de modificador y de opción.** El modificador y cada opción llevan su propia
-   `referenciaExterna` (la opción es única dentro de su modificador), y una línea referencia el
-   modificador y, si lo tiene, la opción. El founder habló de una sola referencia, la del modificador.
-   ¿Se acepta que el cliente envíe una por modificador y otra por opción?
-3. **Descripción de la línea.** Una línea puede llevar un texto libre congelado (`description`, mi
-   propuesta) que sale en el comprobante junto al producto, distinto de la nota libre (`notas`), que no
-   va al comprobante. ¿Se acepta, o esos datos deben ir como modificadores? Sin una de las dos, el
-   comprobante muestra solo el nombre del producto.
-4. **Cancelar un pedido gestionado por la integración.** ¿Un usuario del ERP puede cancelarlo con el flujo
-   normal, o solo lo cancela la integración? Y si la integración se retira, ¿lo que gestionaba queda
-   bloqueado para siempre o el administrador puede «tomar control» (quitar `externalRef`)?
-5. **Revisión sobre un pedido con abonos.** Si el cliente envía una revisión cuando ya hay abonos, ¿se
-   acepta (propuesto) y cambia el saldo? Si ya hay comprobante, ¿se rechaza (propuesto), se anula y
-   reemite, o se emite una nota? Y si una revisión quita una línea, ¿se borra del ERP (propuesto; el
-   historial vive en el cliente) o se conserva marcada?
-6. **Total menor a lo pagado.** Si una revisión deja el total por debajo de lo ya cobrado, ¿cómo lo
-   resuelve el cajero: devolución, saldo a favor o nota?
-7. **Alcance del restaurante.** ¿Este trabajo entrega también el selector de modificadores del
-   restaurante (POS, mesas, comandas) o solo el modelo y la API, dejando esa UI para después? El modelo
-   es el mismo; cambia cuánta UI entra primero. *Sigue esperando al founder.*
-8. **Texto en el comprobante electrónico.** ¿Se acepta que los modificadores vayan dentro de la
-   descripción del ítem (sin ítems propios)? Hay que confirmar el límite de longitud de FactPro.
-9. **Cobro en partes: ¿se construye?** El founder indicó cobrar con el flujo existente, pero hoy ese
-    flujo no cobra en partes ni sin sesión (§7.4, hallazgos 1 a 3). ¿Se acepta construir el cobro
-    parcial de pedidos sin sesión como parte de este trabajo (propuesto), o se hace antes como tarea
-    propia? Sin él, un pedido creado por la API no se puede cobrar.
-10. **Dónde cobra el cajero.** ¿Una pantalla nueva de «Pedidos por cobrar» (propuesto) o reutilizar la
-    sección Para llevar de Mesas? Los pedidos de API pueden quedar pendientes semanas y Para llevar es
-    para pedidos del día.
-11. **Cuándo se emite el comprobante.** ¿Con el pago que salda el pedido (propuesto, como hoy) o con el
-    primer abono? ¿El abono entrega algún recibo?
-12. **Abonos en caja y en ventas.** El abono es dinero que entra a la caja ese día (propuesto: sumarlo
-    al cierre de caja por fecha de pago), pero la venta se cuenta al saldarse. ¿Se acepta esa
-    separación entre «cobrado en el turno» y «venta pagada»?
+Decididas por el founder; el detalle y la razón de cada una están en
+[`api-integraciones.md`](api-integraciones.md) (§7).
+
+| Tema | Decisión |
+| --- | --- |
+| Producto | Se referencia solo por `id`; no hay `sku` ni `SKU_AMBIGUO` |
+| Referencias | Una para el modificador y otra para cada opción, única dentro de su modificador; la línea nombra las dos |
+| `descripcion` de la línea | Se acepta: texto libre que sale en el comprobante, distinto de `notas` |
+| Revisión con abonos | Se acepta; el saldo es el nuevo total menos lo pagado |
+| Revisión con comprobante | `409 PEDIDO_CON_COMPROBANTE` |
+| Línea ausente de la revisión | Se elimina en el ERP |
+| Mismo `revisionNumero` con otra `revisionReferencia` | `409 REVISION_EN_CONFLICTO` (código propio: no es una revisión vieja) |
+| Modificador u opción inactivo en una línea nueva | `MODIFICADOR_INACTIVO` y `OPCION_INACTIVA` |
+| Límites de largo y de cantidad | Los de `api-integraciones.md`; los de nombres, `descripcion` y líneas por petición, conservadores y **a confirmar con FactPro** |
+| Precio | La API siempre respeta `precioUnitario`; el ERP no calcula precios por la API |
+| Comprobante del pedido de la API | Se emite con el pago que salda el pedido, como hoy |
+
+## 12. Decisiones pendientes del ERP
+
+No son decisiones de la API sino del ERP; ninguna cambia el contrato de la API.
+
+1. **Alcance del restaurante.** ¿Este trabajo entrega también el selector de modificadores del restaurante
+   (POS, mesas, comandas) o solo el modelo y la API, dejando esa UI para después? El modelo es el mismo;
+   cambia cuánta UI entra primero.
+2. **Cobro en partes de pedidos sin sesión** (§7.4). Hoy el flujo no cobra en partes ni sin sesión.
+   Pendiente decidir:
+   - Si se construye como parte de este trabajo o antes, como tarea propia. Sin él, un pedido de la API no se
+     puede cobrar.
+   - **Pantalla de pedidos por cobrar:** una pantalla nueva o reutilizar Para llevar de Mesas. Los pedidos de
+     la API pueden quedar pendientes semanas y Para llevar es para pedidos del día.
+   - **Abonos en caja y en ventas:** el abono es dinero que entra a la caja ese día (se plantea sumarlo al
+     cierre por fecha de pago), pero la venta se cuenta al saldarse. Falta decidir si se acepta esa
+     separación entre «cobrado en el turno» y «venta pagada».
+   - **Recibo del abono:** si el abono entrega algún recibo (no emite comprobante; eso ya está decidido).
+   - **Cancelación:** si un usuario del ERP puede cancelar un pedido gestionado por la integración o solo la
+     integración; qué pasa con los abonos de un pedido cancelado; y si, al retirarse la integración, lo que
+     gestionaba queda bloqueado para siempre o el administrador puede «tomar control» (quitar `externalRef`).
+   - **Total menor a lo pagado:** si una revisión deja el total por debajo de lo ya cobrado, cómo lo resuelve
+     el cajero (devolución, saldo a favor o nota).
