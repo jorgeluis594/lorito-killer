@@ -1,10 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import type { RealtimeAdapter } from "../adapter.interface";
-import type {
-  ConnectionState,
-  Subscription,
-  BaseRealtimeEvent,
-} from "../types";
+import type { ConnectionState, Subscription, BaseRealtimeEvent } from "../types";
 
 interface SupabaseConfig {
   url: string;
@@ -51,8 +47,7 @@ export class SupabaseRealtimeProvider implements RealtimeAdapter {
         { event: "*" },
         (payload: { event: string; payload: BaseRealtimeEvent }) => {
           subscriptions.forEach((current) => {
-            if (current.event === payload.event)
-              current.handler(payload.payload);
+            if (current.event === payload.event) current.handler(payload.payload);
           });
         },
       );
@@ -60,7 +55,8 @@ export class SupabaseRealtimeProvider implements RealtimeAdapter {
       channel.subscribe((status: string) => {
         if (status === "SUBSCRIBED" && this.state !== "connected") {
           this.setState("connected");
-        } else if (status === "CLOSED") this.setState("disconnected");
+        }
+        else if (status === "CLOSED") this.setState("disconnected");
         else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           this.setState("error");
         }
@@ -84,11 +80,7 @@ export class SupabaseRealtimeProvider implements RealtimeAdapter {
     };
   }
 
-  async broadcast(
-    channel: string,
-    event: string,
-    data: unknown,
-  ): Promise<void> {
+  async broadcast(channel: string, event: string, data: unknown): Promise<void> {
     await this.client.channel(channel).send({
       type: "broadcast",
       event,

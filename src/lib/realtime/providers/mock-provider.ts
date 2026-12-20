@@ -1,9 +1,5 @@
 import type { RealtimeAdapter } from "../adapter.interface";
-import type {
-  ConnectionState,
-  Subscription,
-  BaseRealtimeEvent,
-} from "../types";
+import type { ConnectionState, Subscription, BaseRealtimeEvent } from "../types";
 
 export class MockRealtimeProvider implements RealtimeAdapter {
   private state: ConnectionState = "disconnected";
@@ -34,11 +30,7 @@ export class MockRealtimeProvider implements RealtimeAdapter {
     };
   }
 
-  async broadcast(
-    channel: string,
-    event: string,
-    data: unknown,
-  ): Promise<void> {
+  async broadcast(channel: string, event: string, data: unknown): Promise<void> {
     const key = `${channel}:${event}`;
     const subs = this.subscriptions.get(key);
     if (subs) {
