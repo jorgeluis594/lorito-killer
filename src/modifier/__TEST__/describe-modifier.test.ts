@@ -2,6 +2,10 @@ import { Prisma } from "@prisma/client";
 import { describe, expect, test } from "vitest";
 import {
   describeChoiceSummary,
+  describeProductCount,
+  filterCatalog,
+  managedBadgeText,
+  managedPanelNotice,
   describeCostSummary,
   describeOptionNames,
   formatSignedCost,
@@ -123,5 +127,43 @@ describe("resumen del catálogo de modificadores", () => {
       options: [],
     });
     expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+  });
+});
+
+describe("filtros y textos del catálogo", () => {
+  const rows = [
+    dto({ id: "a", name: "Salsas", active: true }),
+    dto({ id: "b", name: "Extra queso", active: false }),
+    dto({ id: "c", name: "Punto de cocción", managed: true, externalRef: "x" }),
+  ];
+  const filters = { query: "", status: "active", origin: "all" } as const;
+
+  test("por defecto solo los activos, en orden alfabético", () => {
+    expect(filterCatalog(rows, filters).map((m) => m.id)).toEqual(["c", "a"]);
+  });
+
+  test("filtra por estado, origen y nombre sin distinguir mayúsculas", () => {
+    expect(filterCatalog(rows, { ...filters, status: "inactive" }).map((m) => m.id)).toEqual(["b"]);
+    expect(filterCatalog(rows, { ...filters, status: "all" })).toHaveLength(3);
+    expect(filterCatalog(rows, { ...filters, origin: "integration" }).map((m) => m.id)).toEqual(["c"]);
+    expect(filterCatalog(rows, { ...filters, origin: "erp" }).map((m) => m.id)).toEqual(["a"]);
+    expect(filterCatalog(rows, { ...filters, status: "all", query: "QUESO" }).map((m) => m.id)).toEqual(["b"]);
+  });
+
+  test("la insignia y el aviso nombran la integración configurada o no la nombran", () => {
+    expect(managedBadgeText("Tienda Web")).toBe("Gestionado por Tienda Web");
+    expect(managedBadgeText(" ")).toBe("Lo administra una integración externa");
+    expect(managedPanelNotice("Tienda Web")).toBe(
+      "Este modificador lo administra Tienda Web. Los cambios se hacen en esa aplicación",
+    );
+    expect(managedPanelNotice(null)).toBe(
+      "Este modificador lo administra una integración externa. Los cambios se hacen en esa aplicación",
+    );
+  });
+
+  test("cuenta productos en singular y plural", () => {
+    expect(describeProductCount(0)).toBe("En 0 productos");
+    expect(describeProductCount(1)).toBe("En 1 producto");
+    expect(describeProductCount(4)).toBe("En 4 productos");
   });
 });

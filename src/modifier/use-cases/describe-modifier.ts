@@ -127,3 +127,55 @@ export function describeChoiceSummary(modifier: ChoiceSummaryInput): string {
   if (maxSelect === minSelect) return `Obligatorio · elige ${minSelect}`;
   return `Obligatorio · elige de ${minSelect} a ${maxSelect}`;
 }
+
+const cleanName = (integrationName: string | null | undefined) =>
+  integrationName?.trim() || null;
+
+/** Insignia de un modificador gestionado: con el nombre configurado o sin él. */
+export function managedBadgeText(
+  integrationName: string | null | undefined,
+): string {
+  const name = cleanName(integrationName);
+  return name ? `Gestionado por ${name}` : "Lo administra una integración externa";
+}
+
+/** Aviso del panel en modo lectura. */
+export function managedPanelNotice(
+  integrationName: string | null | undefined,
+): string {
+  const name = cleanName(integrationName);
+  return `Este modificador lo administra ${name ?? "una integración externa"}. Los cambios se hacen en esa aplicación`;
+}
+
+/** «En 0 productos», «En 1 producto». */
+export const describeProductCount = (count: number) =>
+  `En ${count} ${count === 1 ? "producto" : "productos"}`;
+
+export type CatalogStatusFilter = "active" | "inactive" | "all";
+export type CatalogOriginFilter = "all" | "erp" | "integration";
+
+export type CatalogFilters = Readonly<{
+  query: string;
+  status: CatalogStatusFilter;
+  origin: CatalogOriginFilter;
+}>;
+
+/** Búsqueda por nombre y filtros del catálogo; orden alfabético. */
+export function filterCatalog(
+  modifiers: ReadonlyArray<CatalogModifierDto>,
+  filters: CatalogFilters,
+): CatalogModifierDto[] {
+  const text = filters.query.trim().toLocaleLowerCase("es");
+  return modifiers
+    .filter((modifier) => {
+      if (filters.status === "active" && !modifier.active) return false;
+      if (filters.status === "inactive" && modifier.active) return false;
+      if (filters.origin === "erp" && modifier.managed) return false;
+      if (filters.origin === "integration" && !modifier.managed) return false;
+      return !text || modifier.name.toLocaleLowerCase("es").includes(text);
+    })
+    .sort(
+      (a, b) =>
+        a.name.localeCompare(b.name, "es") || a.id.localeCompare(b.id),
+    );
+}
