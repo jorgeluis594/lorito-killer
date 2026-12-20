@@ -1,0 +1,1489 @@
+openapi: 3.1.0
+info:
+  title: API de integraciones del ERP
+  version: v1-borrador
+  description: |
+    Contrato que un cliente de API externo usa para escribir en el ERP: sincronizar modificadores, crear un
+    pedido con sus líneas y modificadores, y reemplazar las líneas de un pedido.
+
+    Principio: el ERP no conoce el dominio del cliente; solo productos, modificadores, opciones y costos.
+    El cliente no escribe pagos ni comprobantes: el pedido se cobra y se factura con el flujo normal del ERP.
+    El precio unitario de cada línea lo fija el cliente y el ERP lo guarda tal cual.
+
+    Idempotencia: toda escritura lleva una `referenciaExterna`; repetir la petición con la misma referencia
+    nunca duplica. Ante un 5xx o un corte de red, el cliente repite la misma petición con la misma referencia.
+
+    Los ejemplos con datos de un cliente concreto (restaurante, o un cliente que fija el precio con reglas
+    propias) son datos del cliente, no conceptos del ERP.
+
+    Documento hermano: `api-integraciones.md`. Este archivo es borrador y puede cambiar con las preguntas
+    abiertas de ese documento.
+servers:
+  - url: /api/integrations/v1
+    description: Base relativa al dominio del ERP
+security:
+  - bearerAuth: []
+tags:
+  - name: Modificadores
+    description: Catálogo de modificadores y opciones que gestiona el cliente
+  - name: Pedidos
+    description: Pedidos con líneas y modificadores; el cobro y el comprobante son del ERP
+paths:
+  /modifiers/{referenciaExterna}:
+    put:
+      tags: [Modificadores]
+      operationId: sincronizarModificador
+      summary: Sincronizar un modificador (crear, actualizar o desactivar)
+      description: |
+        Permiso: `modifiers:write`.
+
+        Crea el modificador si la `referenciaExterna` no existe para ese cliente y empresa; si existe, lo
+        reemplaza por el estado enviado. El cuerpo es el estado completo. Un modificador lleva `costo`
+        (sin opciones) o `opciones` (cada una con su costo), nunca ambos. Una opción que existía y no viene
+        en la lista se desactiva, no se borra. No hay DELETE: se desactiva con `activo: false`.
+
+        Idempotencia: la misma petición dos veces responde 200 con el mismo contenido y no cambia nada.
+      parameters:
+        - name: referenciaExterna
+          in: path
+          required: true
+          description: Identificador del modificador en el cliente
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModificadorRequest'
+            examples:
+              restauranteConOpciones:
+                summary: A. Restaurante (datos del cliente) · modificador con opciones · mod-coccion
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "nombre": "Punto de cocción",
+                    "minimo": 1,
+                    "maximo": 1,
+                    "activo": true,
+                    "orden": 1,
+                    "productos": [
+                      {
+                        "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                      }
+                    ],
+                    "opciones": [
+                      {
+                        "referenciaExterna": "coc-jugoso",
+                        "nombre": "Jugoso",
+                        "costo": "0.00",
+                        "activo": true,
+                        "orden": 1
+                      },
+                      {
+                        "referenciaExterna": "coc-termino",
+                        "nombre": "Término medio",
+                        "costo": "0.00",
+                        "activo": true,
+                        "orden": 2
+                      },
+                      {
+                        "referenciaExterna": "coc-bien",
+                        "nombre": "Bien cocido",
+                        "costo": "0.00",
+                        "activo": true,
+                        "orden": 3
+                      }
+                    ]
+                  }
+              restauranteSinOpciones:
+                summary: A. Restaurante (datos del cliente) · modificador sin opciones · mod-extra-queso
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "nombre": "Extra queso",
+                    "costo": "3.00",
+                    "minimo": 0,
+                    "maximo": 1,
+                    "activo": true,
+                    "orden": 2,
+                    "productos": [
+                      {
+                        "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                      }
+                    ]
+                  }
+              clienteConOpciones:
+                summary: B. Cliente que fija el precio (datos del cliente) · modificador con opciones · mod-talla
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "nombre": "Talla",
+                    "minimo": 1,
+                    "maximo": 1,
+                    "activo": true,
+                    "orden": 1,
+                    "productos": [
+                      {
+                        "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                      }
+                    ],
+                    "opciones": [
+                      {
+                        "referenciaExterna": "talla-10",
+                        "nombre": "10",
+                        "costo": "-5.00",
+                        "activo": true,
+                        "orden": 1
+                      },
+                      {
+                        "referenciaExterna": "talla-m",
+                        "nombre": "M",
+                        "costo": "0.00",
+                        "activo": true,
+                        "orden": 2
+                      },
+                      {
+                        "referenciaExterna": "talla-xl",
+                        "nombre": "XL",
+                        "costo": "5.00",
+                        "activo": true,
+                        "orden": 3
+                      }
+                    ]
+                  }
+              clienteSinOpciones:
+                summary: B. Cliente que fija el precio (datos del cliente) · modificador sin opciones · mod-manga-larga
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "nombre": "Manga larga",
+                    "costo": "10.00",
+                    "minimo": 0,
+                    "maximo": 1,
+                    "activo": true,
+                    "orden": 2,
+                    "productos": [
+                      {
+                        "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                      }
+                    ]
+                  }
+      responses:
+        '200':
+          description: El modificador ya existía y se reemplazó por el estado enviado (o se repitió la misma petición)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModificadorResponse'
+        '201':
+          description: Modificador creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModificadorResponse'
+              examples:
+                restauranteConOpciones:
+                  summary: A. Restaurante (datos del cliente) · mod-coccion
+                  value: {
+                      "id": "c0000000-0000-0000-0000-000000000001",
+                      "referenciaExterna": "mod-coccion",
+                      "creado": true,
+                      "activo": true,
+                      "costo": null,
+                      "opciones": [
+                        {
+                          "id": "c0000000-0000-0000-0000-0000000000a1",
+                          "referenciaExterna": "coc-jugoso",
+                          "activo": true
+                        },
+                        {
+                          "id": "c0000000-0000-0000-0000-0000000000a2",
+                          "referenciaExterna": "coc-termino",
+                          "activo": true
+                        },
+                        {
+                          "id": "c0000000-0000-0000-0000-0000000000a3",
+                          "referenciaExterna": "coc-bien",
+                          "activo": true
+                        }
+                      ]
+                    }
+                restauranteSinOpciones:
+                  summary: A. Restaurante (datos del cliente) · mod-extra-queso
+                  value: {
+                      "id": "c0000000-0000-0000-0000-000000000002",
+                      "referenciaExterna": "mod-extra-queso",
+                      "creado": true,
+                      "activo": true,
+                      "costo": "3.00",
+                      "opciones": []
+                    }
+                clienteConOpciones:
+                  summary: B. Cliente que fija el precio (datos del cliente) · mod-talla
+                  value: {
+                      "id": "d0000000-0000-0000-0000-000000000001",
+                      "referenciaExterna": "mod-talla",
+                      "creado": true,
+                      "activo": true,
+                      "costo": null,
+                      "opciones": [
+                        {
+                          "id": "d0000000-0000-0000-0000-0000000000a1",
+                          "referenciaExterna": "talla-10",
+                          "activo": true
+                        },
+                        {
+                          "id": "d0000000-0000-0000-0000-0000000000a2",
+                          "referenciaExterna": "talla-m",
+                          "activo": true
+                        },
+                        {
+                          "id": "d0000000-0000-0000-0000-0000000000a3",
+                          "referenciaExterna": "talla-xl",
+                          "activo": true
+                        }
+                      ]
+                    }
+                clienteSinOpciones:
+                  summary: B. Cliente que fija el precio (datos del cliente) · mod-manga-larga
+                  value: {
+                      "id": "d0000000-0000-0000-0000-000000000002",
+                      "referenciaExterna": "mod-manga-larga",
+                      "creado": true,
+                      "activo": true,
+                      "costo": "10.00",
+                      "opciones": []
+                    }
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '422':
+          $ref: '#/components/responses/ReglaIncumplida'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+  /orders:
+    post:
+      tags: [Pedidos]
+      operationId: crearPedido
+      summary: Crear un pedido
+      description: |
+        Permiso: `orders:write`.
+
+        Crea una venta normal del ERP, pendiente de cobro, con sus líneas y modificadores. Nace sin pagos, sin
+        comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobro en caja. El ERP
+        guarda el `precioUnitario` recibido tal cual; no suma costos ni recalcula.
+
+        Los modificadores referenciados deben estar sincronizados antes. Una sola transacción: ante cualquier
+        error no se crea nada.
+
+        Idempotencia: si ya existe un pedido de este cliente con esa `referenciaExterna`, responde 200 con
+        `reutilizado: true` y el pedido actual, sin crear nada y sin comparar el cuerpo. Los cambios van por
+        `PUT /orders/{referenciaExterna}/lines`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PedidoCrearRequest'
+            examples:
+              restaurante:
+                summary: A. Restaurante (datos del cliente) · total 107.00
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "referenciaExterna": "web-1001",
+                    "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
+                    "total": "107.00",
+                    "lineas": [
+                      {
+                        "referenciaExterna": "lin-1",
+                        "producto": {
+                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                        },
+                        "notas": "sin cebolla, bien picante",
+                        "cantidad": 2,
+                        "precioUnitario": "29.50",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-coccion",
+                            "opcionReferencia": "coc-bien",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-extra-queso",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-salsas",
+                            "opcionReferencia": "sal-aji",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "lin-2",
+                        "producto": {
+                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                        },
+                        "cantidad": 1,
+                        "precioUnitario": "25.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-coccion",
+                            "opcionReferencia": "coc-jugoso",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "lin-3",
+                        "producto": {
+                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                        },
+                        "cantidad": 1,
+                        "precioUnitario": "23.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-coccion",
+                            "opcionReferencia": "coc-jugoso",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-sin-papas",
+                            "cantidad": 1
+                          }
+                        ]
+                      }
+                    ]
+                  }
+              clienteQueFijaElPrecio:
+                summary: B. Cliente que fija el precio (datos del cliente) · total 978.00
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "referenciaExterna": "pedido-0042",
+                    "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
+                    "vendedorId": "3d9b7a10-0000-0000-0000-000000000017",
+                    "total": "978.00",
+                    "lineas": [
+                      {
+                        "referenciaExterna": "det-1",
+                        "producto": {
+                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                        },
+                        "descripcion": "Camiseta sublimado Dry",
+                        "notas": "Entregar en bolsa individual",
+                        "cantidad": 6,
+                        "precioUnitario": "33.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-talla",
+                            "opcionReferencia": "talla-10",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-manga-larga",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "det-2",
+                        "producto": {
+                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                        },
+                        "descripcion": "Camiseta sublimado Dry",
+                        "cantidad": 16,
+                        "precioUnitario": "38.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-talla",
+                            "opcionReferencia": "talla-m",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-manga-larga",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "det-3",
+                        "producto": {
+                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                        },
+                        "descripcion": "Camiseta sublimado Dry",
+                        "cantidad": 4,
+                        "precioUnitario": "43.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-talla",
+                            "opcionReferencia": "talla-xl",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-manga-larga",
+                            "cantidad": 1
+                          }
+                        ]
+                      }
+                    ]
+                  }
+      responses:
+        '200':
+          description: Ya existía un pedido de este cliente con esa `referenciaExterna`; se devuelve sin cambios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoResponse'
+        '201':
+          description: Pedido creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoResponse'
+              examples:
+                restaurante:
+                  summary: A. Restaurante (datos del cliente)
+                  value: {
+                      "id": "e91b44f0-0000-0000-0000-000000001001",
+                      "referenciaExterna": "web-1001",
+                      "reutilizado": false,
+                      "total": "107.00",
+                      "estado": "PENDING",
+                      "estadoPago": "PENDING",
+                      "lineas": [
+                        {
+                          "id": "b1000000-0000-0000-0000-000000000001",
+                          "referenciaExterna": "lin-1",
+                          "cantidad": 2,
+                          "precioUnitario": "29.50",
+                          "subtotal": "59.00",
+                          "descripcion": null,
+                          "notas": "sin cebolla, bien picante",
+                          "modificadores": [
+                            {
+                              "modificador": "Punto de cocción",
+                              "modificadorReferencia": "mod-coccion",
+                              "opcion": "Bien cocido",
+                              "opcionReferencia": "coc-bien",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Extra queso",
+                              "modificadorReferencia": "mod-extra-queso",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "3.00"
+                            },
+                            {
+                              "modificador": "Salsas",
+                              "modificadorReferencia": "mod-salsas",
+                              "opcion": "Ají",
+                              "opcionReferencia": "sal-aji",
+                              "cantidad": 1,
+                              "costo": "1.50"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b1000000-0000-0000-0000-000000000002",
+                          "referenciaExterna": "lin-2",
+                          "cantidad": 1,
+                          "precioUnitario": "25.00",
+                          "subtotal": "25.00",
+                          "descripcion": null,
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Punto de cocción",
+                              "modificadorReferencia": "mod-coccion",
+                              "opcion": "Jugoso",
+                              "opcionReferencia": "coc-jugoso",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b1000000-0000-0000-0000-000000000003",
+                          "referenciaExterna": "lin-3",
+                          "cantidad": 1,
+                          "precioUnitario": "23.00",
+                          "subtotal": "23.00",
+                          "descripcion": null,
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Punto de cocción",
+                              "modificadorReferencia": "mod-coccion",
+                              "opcion": "Jugoso",
+                              "opcionReferencia": "coc-jugoso",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Sin papas",
+                              "modificadorReferencia": "mod-sin-papas",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "-2.00"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                clienteQueFijaElPrecio:
+                  summary: B. Cliente que fija el precio (datos del cliente)
+                  value: {
+                      "id": "e91b44f0-0000-0000-0000-000000000042",
+                      "referenciaExterna": "pedido-0042",
+                      "reutilizado": false,
+                      "total": "978.00",
+                      "estado": "PENDING",
+                      "estadoPago": "PENDING",
+                      "lineas": [
+                        {
+                          "id": "b2000000-0000-0000-0000-000000000001",
+                          "referenciaExterna": "det-1",
+                          "cantidad": 6,
+                          "precioUnitario": "33.00",
+                          "subtotal": "198.00",
+                          "descripcion": "Camiseta sublimado Dry",
+                          "notas": "Entregar en bolsa individual",
+                          "modificadores": [
+                            {
+                              "modificador": "Talla",
+                              "modificadorReferencia": "mod-talla",
+                              "opcion": "10",
+                              "opcionReferencia": "talla-10",
+                              "cantidad": 1,
+                              "costo": "-5.00"
+                            },
+                            {
+                              "modificador": "Manga larga",
+                              "modificadorReferencia": "mod-manga-larga",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "10.00"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b2000000-0000-0000-0000-000000000002",
+                          "referenciaExterna": "det-2",
+                          "cantidad": 16,
+                          "precioUnitario": "38.00",
+                          "subtotal": "608.00",
+                          "descripcion": "Camiseta sublimado Dry",
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Talla",
+                              "modificadorReferencia": "mod-talla",
+                              "opcion": "M",
+                              "opcionReferencia": "talla-m",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Manga larga",
+                              "modificadorReferencia": "mod-manga-larga",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "10.00"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b2000000-0000-0000-0000-000000000003",
+                          "referenciaExterna": "det-3",
+                          "cantidad": 4,
+                          "precioUnitario": "43.00",
+                          "subtotal": "172.00",
+                          "descripcion": "Camiseta sublimado Dry",
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Talla",
+                              "modificadorReferencia": "mod-talla",
+                              "opcion": "XL",
+                              "opcionReferencia": "talla-xl",
+                              "cantidad": 1,
+                              "costo": "5.00"
+                            },
+                            {
+                              "modificador": "Manga larga",
+                              "modificadorReferencia": "mod-manga-larga",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "10.00"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '422':
+          $ref: '#/components/responses/ReglaIncumplida'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+  /orders/{referenciaExterna}/lines:
+    put:
+      tags: [Pedidos]
+      operationId: reemplazarLineasDelPedido
+      summary: Reemplazar las líneas de un pedido (revisión nueva)
+      description: |
+        Permiso: `orders:write`.
+
+        Reemplaza las líneas y el total de un pedido creado por este mismo cliente. El cuerpo es el estado
+        completo de las líneas: se emparejan por `lineas[].referenciaExterna`; las existentes se actualizan,
+        las nuevas se crean y las ausentes se eliminan. Un modificador u opción inactivo se acepta solo en
+        una línea que ya lo tenía. Una sola transacción con el pedido bloqueado: ante cualquier error no
+        cambia nada.
+
+        Idempotencia: misma `revisionReferencia` y `revisionNumero` que la aplicada responde 200 con el
+        estado actual (`reutilizado: true`). Un `revisionNumero` menor al aplicado responde 409
+        `REVISION_OBSOLETA`. Un pedido con comprobante emitido responde 409 `PEDIDO_CON_COMPROBANTE`.
+        Con abonos ya cobrados la revisión se acepta y el saldo es el nuevo total menos lo pagado.
+      parameters:
+        - name: referenciaExterna
+          in: path
+          required: true
+          description: '`referenciaExterna` del pedido creado con `POST /orders`. Pedido inexistente o de otro cliente: 404'
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PedidoReemplazarLineasRequest'
+            examples:
+              restaurante:
+                summary: A. Restaurante (datos del cliente) · web-1001 · total 137.50
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "revisionReferencia": "rev-1001-2",
+                    "revisionNumero": 2,
+                    "total": "137.50",
+                    "lineas": [
+                      {
+                        "referenciaExterna": "lin-1",
+                        "producto": {
+                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                        },
+                        "notas": "sin cebolla, bien picante",
+                        "cantidad": 3,
+                        "precioUnitario": "29.50",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-coccion",
+                            "opcionReferencia": "coc-bien",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-extra-queso",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-salsas",
+                            "opcionReferencia": "sal-aji",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "lin-3",
+                        "producto": {
+                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                        },
+                        "cantidad": 1,
+                        "precioUnitario": "23.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-coccion",
+                            "opcionReferencia": "coc-jugoso",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-sin-papas",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "lin-4",
+                        "producto": {
+                          "id": "7c1d2e44-0000-0000-0000-00000000c001"
+                        },
+                        "cantidad": 1,
+                        "precioUnitario": "26.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-coccion",
+                            "opcionReferencia": "coc-termino",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-salsas",
+                            "opcionReferencia": "sal-mayo",
+                            "cantidad": 1
+                          }
+                        ]
+                      }
+                    ]
+                  }
+              clienteQueFijaElPrecio:
+                summary: B. Cliente que fija el precio (datos del cliente) · pedido-0042 · total 1021.00
+                value: {
+                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
+                    "revisionReferencia": "rev-0042-2",
+                    "revisionNumero": 2,
+                    "total": "1021.00",
+                    "lineas": [
+                      {
+                        "referenciaExterna": "det-1",
+                        "producto": {
+                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                        },
+                        "descripcion": "Camiseta sublimado Dry",
+                        "notas": "Entregar en bolsa individual",
+                        "cantidad": 6,
+                        "precioUnitario": "33.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-talla",
+                            "opcionReferencia": "talla-10",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-manga-larga",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "det-2",
+                        "producto": {
+                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                        },
+                        "descripcion": "Camiseta sublimado Dry",
+                        "cantidad": 16,
+                        "precioUnitario": "38.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-talla",
+                            "opcionReferencia": "talla-m",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-manga-larga",
+                            "cantidad": 1
+                          }
+                        ]
+                      },
+                      {
+                        "referenciaExterna": "det-3",
+                        "producto": {
+                          "id": "5b2e0c11-0000-0000-0000-00000000aaaa"
+                        },
+                        "descripcion": "Camiseta sublimado Dry",
+                        "cantidad": 5,
+                        "precioUnitario": "43.00",
+                        "modificadores": [
+                          {
+                            "modificadorReferencia": "mod-talla",
+                            "opcionReferencia": "talla-xl",
+                            "cantidad": 1
+                          },
+                          {
+                            "modificadorReferencia": "mod-manga-larga",
+                            "cantidad": 1
+                          }
+                        ]
+                      }
+                    ]
+                  }
+      responses:
+        '200':
+          description: Líneas reemplazadas (o revisión ya aplicada)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoRevisionResponse'
+              examples:
+                restaurante:
+                  summary: A. Restaurante (datos del cliente)
+                  value: {
+                      "id": "e91b44f0-0000-0000-0000-000000001001",
+                      "referenciaExterna": "web-1001",
+                      "reutilizado": false,
+                      "total": "137.50",
+                      "estado": "PENDING",
+                      "estadoPago": "PENDING",
+                      "revisionAplicada": 2,
+                      "lineas": [
+                        {
+                          "id": "b1000000-0000-0000-0000-000000000001",
+                          "referenciaExterna": "lin-1",
+                          "cantidad": 3,
+                          "precioUnitario": "29.50",
+                          "subtotal": "88.50",
+                          "descripcion": null,
+                          "notas": "sin cebolla, bien picante",
+                          "modificadores": [
+                            {
+                              "modificador": "Punto de cocción",
+                              "modificadorReferencia": "mod-coccion",
+                              "opcion": "Bien cocido",
+                              "opcionReferencia": "coc-bien",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Extra queso",
+                              "modificadorReferencia": "mod-extra-queso",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "3.00"
+                            },
+                            {
+                              "modificador": "Salsas",
+                              "modificadorReferencia": "mod-salsas",
+                              "opcion": "Ají",
+                              "opcionReferencia": "sal-aji",
+                              "cantidad": 1,
+                              "costo": "1.50"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b1000000-0000-0000-0000-000000000003",
+                          "referenciaExterna": "lin-3",
+                          "cantidad": 1,
+                          "precioUnitario": "23.00",
+                          "subtotal": "23.00",
+                          "descripcion": null,
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Punto de cocción",
+                              "modificadorReferencia": "mod-coccion",
+                              "opcion": "Jugoso",
+                              "opcionReferencia": "coc-jugoso",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Sin papas",
+                              "modificadorReferencia": "mod-sin-papas",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "-2.00"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b1000000-0000-0000-0000-000000000004",
+                          "referenciaExterna": "lin-4",
+                          "cantidad": 1,
+                          "precioUnitario": "26.00",
+                          "subtotal": "26.00",
+                          "descripcion": null,
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Punto de cocción",
+                              "modificadorReferencia": "mod-coccion",
+                              "opcion": "Término medio",
+                              "opcionReferencia": "coc-termino",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Salsas",
+                              "modificadorReferencia": "mod-salsas",
+                              "opcion": "Mayonesa",
+                              "opcionReferencia": "sal-mayo",
+                              "cantidad": 1,
+                              "costo": "1.00"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                clienteQueFijaElPrecio:
+                  summary: B. Cliente que fija el precio (datos del cliente)
+                  value: {
+                      "id": "e91b44f0-0000-0000-0000-000000000042",
+                      "referenciaExterna": "pedido-0042",
+                      "reutilizado": false,
+                      "total": "1021.00",
+                      "estado": "PENDING",
+                      "estadoPago": "PENDING",
+                      "revisionAplicada": 2,
+                      "lineas": [
+                        {
+                          "id": "b2000000-0000-0000-0000-000000000001",
+                          "referenciaExterna": "det-1",
+                          "cantidad": 6,
+                          "precioUnitario": "33.00",
+                          "subtotal": "198.00",
+                          "descripcion": "Camiseta sublimado Dry",
+                          "notas": "Entregar en bolsa individual",
+                          "modificadores": [
+                            {
+                              "modificador": "Talla",
+                              "modificadorReferencia": "mod-talla",
+                              "opcion": "10",
+                              "opcionReferencia": "talla-10",
+                              "cantidad": 1,
+                              "costo": "-5.00"
+                            },
+                            {
+                              "modificador": "Manga larga",
+                              "modificadorReferencia": "mod-manga-larga",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "10.00"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b2000000-0000-0000-0000-000000000002",
+                          "referenciaExterna": "det-2",
+                          "cantidad": 16,
+                          "precioUnitario": "38.00",
+                          "subtotal": "608.00",
+                          "descripcion": "Camiseta sublimado Dry",
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Talla",
+                              "modificadorReferencia": "mod-talla",
+                              "opcion": "M",
+                              "opcionReferencia": "talla-m",
+                              "cantidad": 1,
+                              "costo": "0.00"
+                            },
+                            {
+                              "modificador": "Manga larga",
+                              "modificadorReferencia": "mod-manga-larga",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "10.00"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "b2000000-0000-0000-0000-000000000003",
+                          "referenciaExterna": "det-3",
+                          "cantidad": 5,
+                          "precioUnitario": "43.00",
+                          "subtotal": "215.00",
+                          "descripcion": "Camiseta sublimado Dry",
+                          "notas": null,
+                          "modificadores": [
+                            {
+                              "modificador": "Talla",
+                              "modificadorReferencia": "mod-talla",
+                              "opcion": "XL",
+                              "opcionReferencia": "talla-xl",
+                              "cantidad": 1,
+                              "costo": "5.00"
+                            },
+                            {
+                              "modificador": "Manga larga",
+                              "modificadorReferencia": "mod-manga-larga",
+                              "opcion": null,
+                              "opcionReferencia": null,
+                              "cantidad": 1,
+                              "costo": "10.00"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/ReglaIncumplida'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Token del cliente de API. Cada token pertenece a un cliente registrado en el ERP, con empresas
+        permitidas y permisos (`modifiers:write`, `orders:write`). Un cliente inactivo responde 401.
+  responses:
+    SolicitudInvalida:
+      description: JSON mal formado, campo faltante o con formato inválido, o modificador con `costo` y `opciones` a la vez
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            costoYOpciones:
+              value:
+                error:
+                  codigo: COSTO_Y_OPCIONES
+                  mensaje: Un modificador lleva costo u opciones, no ambos
+                  detalle:
+                    - campo: costo
+    NoAutenticado:
+      description: Token ausente, inválido, revocado o de un cliente inactivo
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            noAutenticado:
+              value:
+                error:
+                  codigo: NO_AUTENTICADO
+                  mensaje: Token inválido
+    Prohibido:
+      description: Empresa fuera de las permitidas o permiso faltante
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            empresaNoPermitida:
+              value:
+                error:
+                  codigo: EMPRESA_NO_PERMITIDA
+                  mensaje: El cliente no tiene permitida esta empresa
+    NoEncontrado:
+      description: Pedido, cliente, vendedor o producto inexistente en esa empresa, o pedido que no es de este cliente
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            noEncontrado:
+              value:
+                error:
+                  codigo: NO_ENCONTRADO
+                  mensaje: Producto inexistente en la empresa
+    Conflicto:
+      description: Conflicto de estado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            revisionObsoleta:
+              value:
+                error:
+                  codigo: REVISION_OBSOLETA
+                  mensaje: La revisión enviada es anterior a la aplicada
+            pedidoConComprobante:
+              value:
+                error:
+                  codigo: PEDIDO_CON_COMPROBANTE
+                  mensaje: El pedido ya tiene un comprobante emitido
+    ReglaIncumplida:
+      description: Regla de negocio incumplida
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            opcionDesconocida:
+              value: {
+                  "error": {
+                    "codigo": "OPCION_DESCONOCIDA",
+                    "mensaje": "Texto legible para mostrar",
+                    "detalle": [
+                      {
+                        "campo": "lineas[1].modificadores[0].opcionReferencia",
+                        "valor": "opc-77"
+                      }
+                    ]
+                  }
+                }
+            totalNoCoincide:
+              value:
+                error:
+                  codigo: TOTAL_NO_COINCIDE
+                  mensaje: El total no coincide con la suma de las líneas
+    ErrorInterno:
+      description: Fallo del ERP; el resultado es dudoso. Repetir la misma petición con la misma `referenciaExterna`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            errorInterno:
+              value:
+                error:
+                  codigo: ERROR_INTERNO
+                  mensaje: Error interno
+  schemas:
+    Importe:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      description: Texto decimal con exactamente dos decimales, punto como separador. Puede ser cero o negativo
+      examples: ['29.50', '-5.00']
+    ImporteNoNegativo:
+      type: string
+      pattern: '^\d+\.\d{2}$'
+      description: Texto decimal con exactamente dos decimales, punto como separador, mayor o igual a cero
+      examples: ['33.00']
+    ProductoRef:
+      description: Producto de la empresa, por `id` o por `sku`. Un `sku` que coincide con más de un producto responde 422 `SKU_AMBIGUO`. Un producto oculto del POS se puede referenciar
+      oneOf:
+        - type: object
+          required: [id]
+          properties:
+            id:
+              type: string
+              format: uuid
+        - type: object
+          required: [sku]
+          properties:
+            sku:
+              type: string
+    OpcionRequest:
+      type: object
+      required: [referenciaExterna, nombre, costo]
+      properties:
+        referenciaExterna:
+          type: string
+          description: Única dentro del modificador; repetida responde 400
+        nombre:
+          type: string
+          minLength: 1
+        costo:
+          $ref: '#/components/schemas/Importe'
+        activo:
+          type: boolean
+          default: true
+          description: '`false` desactiva la opción'
+        orden:
+          type: integer
+          default: 0
+    ModificadorRequest:
+      type: object
+      required: [companyId, nombre, productos]
+      properties:
+        companyId:
+          type: string
+          format: uuid
+          description: Empresa permitida para el token
+        nombre:
+          type: string
+          minLength: 1
+        costo:
+          $ref: '#/components/schemas/Importe'
+          description: Obligatorio si no hay `opciones`. Con `opciones` responde 400 `COSTO_Y_OPCIONES`
+        opciones:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OpcionRequest'
+          description: Obligatorio si no hay `costo`. Una opción que existía y no viene se desactiva, no se borra
+        minimo:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Opciones distintas como mínimo. En un modificador sin opciones, 0 o 1
+        maximo:
+          type: [integer, 'null']
+          minimum: 0
+          default: null
+          description: Opciones distintas como máximo; `null` = sin límite. En un modificador sin opciones, 0 o 1
+        activo:
+          type: boolean
+          default: true
+          description: '`false` desactiva el modificador; no hay DELETE'
+        orden:
+          type: integer
+          default: 0
+        productos:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductoRef'
+          description: Productos a los que se asigna; puede ser `[]`. Reemplaza las asignaciones de este modificador
+      oneOf:
+        - required: [costo]
+        - required: [opciones]
+    OpcionResponse:
+      type: object
+      required: [id, referenciaExterna, activo]
+      properties:
+        id:
+          type: string
+          format: uuid
+        referenciaExterna:
+          type: string
+        activo:
+          type: boolean
+    ModificadorResponse:
+      type: object
+      required: [id, referenciaExterna, creado, activo, costo, opciones]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Identificador del modificador en el ERP
+        referenciaExterna:
+          type: string
+          description: La de la ruta
+        creado:
+          type: boolean
+          description: '`true` si esta petición lo creó'
+        activo:
+          type: boolean
+        costo:
+          description: El costo, si no tiene opciones; `null` si tiene opciones
+          oneOf:
+            - $ref: '#/components/schemas/Importe'
+            - type: 'null'
+        opciones:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpcionResponse'
+          description: Una por opción, desactivadas incluidas; vacía si el modificador no tiene opciones
+    ModificadorElegidoRequest:
+      type: object
+      required: [modificadorReferencia]
+      properties:
+        modificadorReferencia:
+          type: string
+          description: Referencia de un modificador de este cliente. Inexistente o inactivo en una línea nueva responde 422 `MODIFICADOR_DESCONOCIDO`
+        opcionReferencia:
+          type: string
+          description: Obligatoria si el modificador tiene opciones (`OPCION_REQUERIDA`); prohibida si no tiene (`OPCION_NO_APLICA`). Inexistente o inactiva en una línea nueva responde 422 `OPCION_DESCONOCIDA`
+        cantidad:
+          type: integer
+          minimum: 1
+          default: 1
+          description: Veces que se elige
+    LineaRequest:
+      type: object
+      required: [referenciaExterna, producto, cantidad, precioUnitario]
+      properties:
+        referenciaExterna:
+          type: string
+          description: Única dentro del pedido; repetida responde 400
+        producto:
+          $ref: '#/components/schemas/ProductoRef'
+        descripcion:
+          type: string
+          description: Texto libre que se muestra en el comprobante junto al producto
+        notas:
+          type: string
+          maxLength: 200
+          description: Nota libre de la línea; no afecta precio ni identidad ni va al comprobante
+        cantidad:
+          type: number
+          exclusiveMinimum: 0
+          description: Entera si el producto es por unidad, decimal si es por peso; si no, 422 `CANTIDAD_INVALIDA`
+        precioUnitario:
+          $ref: '#/components/schemas/ImporteNoNegativo'
+          description: El ERP lo guarda tal cual; no suma costos ni recalcula
+        modificadores:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModificadorElegidoRequest'
+    PedidoCrearRequest:
+      type: object
+      required: [companyId, referenciaExterna, total, lineas]
+      properties:
+        companyId:
+          type: string
+          format: uuid
+          description: Empresa permitida para el token
+        referenciaExterna:
+          type: string
+          description: Identificador del pedido en el cliente; clave de idempotencia
+        clienteId:
+          type: string
+          format: uuid
+          description: Cliente del ERP, de la misma empresa; si no existe, 404
+        vendedorId:
+          type: string
+          format: uuid
+          description: Usuario vendedor del ERP, de la misma empresa; si no existe, 404
+        total:
+          $ref: '#/components/schemas/ImporteNoNegativo'
+          description: Debe igualar la suma de `cantidad` × `precioUnitario` de las líneas; si no, 422 `TOTAL_NO_COINCIDE`
+        lineas:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/LineaRequest'
+    PedidoReemplazarLineasRequest:
+      type: object
+      required: [companyId, revisionReferencia, revisionNumero, total, lineas]
+      properties:
+        companyId:
+          type: string
+          format: uuid
+          description: Empresa permitida para el token
+        revisionReferencia:
+          type: string
+          description: Identificador de la revisión en el cliente; clave de idempotencia
+        revisionNumero:
+          type: integer
+          minimum: 1
+          description: Número de la revisión; crece con cada revisión. Menor al aplicado responde 409 `REVISION_OBSOLETA`
+        total:
+          $ref: '#/components/schemas/ImporteNoNegativo'
+          description: Debe igualar la suma de `cantidad` × `precioUnitario` de las líneas; si no, 422 `TOTAL_NO_COINCIDE`
+        lineas:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/LineaRequest'
+          description: Estado completo de las líneas; mismas reglas que en `POST /orders`
+    ModificadorElegidoResponse:
+      type: object
+      required: [modificador, modificadorReferencia, opcion, opcionReferencia, cantidad, costo]
+      description: Copia congelada de lo elegido al momento del pedido
+      properties:
+        modificador:
+          type: string
+          description: Nombre del modificador
+        modificadorReferencia:
+          type: string
+        opcion:
+          type: [string, 'null']
+          description: Nombre de la opción; `null` si el modificador no tiene opciones
+        opcionReferencia:
+          type: [string, 'null']
+        cantidad:
+          type: integer
+        costo:
+          $ref: '#/components/schemas/Importe'
+          description: Costo por unidad vigente al crear el pedido; informativo, no suma al precio
+    LineaResponse:
+      type: object
+      required: [id, referenciaExterna, cantidad, precioUnitario, subtotal, descripcion, notas, modificadores]
+      properties:
+        id:
+          type: string
+          format: uuid
+        referenciaExterna:
+          type: string
+        cantidad:
+          type: number
+        precioUnitario:
+          $ref: '#/components/schemas/ImporteNoNegativo'
+        subtotal:
+          $ref: '#/components/schemas/ImporteNoNegativo'
+          description: '`cantidad` × `precioUnitario`'
+        descripcion:
+          type: [string, 'null']
+        notas:
+          type: [string, 'null']
+        modificadores:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModificadorElegidoResponse'
+    PedidoResponse:
+      type: object
+      required: [id, referenciaExterna, reutilizado, total, estado, estadoPago, lineas]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Identificador del pedido en el ERP
+        referenciaExterna:
+          type: string
+        reutilizado:
+          type: boolean
+          description: '`true` si ya existía y no se creó nada'
+        total:
+          $ref: '#/components/schemas/ImporteNoNegativo'
+        estado:
+          type: string
+          description: Estado del pedido en el ERP (al crear, `PENDING`)
+        estadoPago:
+          type: string
+          description: Estado de pago en el ERP (al crear, `PENDING`). El ERP puede añadir valores nuevos; el cliente debe tolerarlos
+        lineas:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineaResponse'
+    PedidoRevisionResponse:
+      allOf:
+        - $ref: '#/components/schemas/PedidoResponse'
+        - type: object
+          required: [revisionAplicada]
+          properties:
+            revisionAplicada:
+              type: integer
+              description: '`revisionNumero` vigente tras la petición'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [codigo, mensaje]
+          properties:
+            codigo:
+              type: string
+              description: Estable; es lo que el cliente debe evaluar
+              enum:
+                - SOLICITUD_INVALIDA
+                - COSTO_Y_OPCIONES
+                - NO_AUTENTICADO
+                - EMPRESA_NO_PERMITIDA
+                - PERMISO_INSUFICIENTE
+                - NO_ENCONTRADO
+                - REVISION_OBSOLETA
+                - PEDIDO_CON_COMPROBANTE
+                - MODIFICADOR_DESCONOCIDO
+                - OPCION_DESCONOCIDA
+                - OPCION_REQUERIDA
+                - OPCION_NO_APLICA
+                - TOTAL_NO_COINCIDE
+                - PRECIO_INVALIDO
+                - SKU_AMBIGUO
+                - CANTIDAD_INVALIDA
+                - ERROR_INTERNO
+            mensaje:
+              type: string
+              description: Texto legible para personas
+            detalle:
+              type: array
+              description: Opcional; un elemento por campo en falla
+              items:
+                type: object
+                properties:
+                  campo:
+                    type: string
+                  valor: {}

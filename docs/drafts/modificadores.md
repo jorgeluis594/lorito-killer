@@ -18,6 +18,9 @@ Lo que el cliente escribe se reduce a tres cosas: sincronizar modificadores, cre
 líneas y modificadores, y reemplazar las líneas cuando hay una revisión nueva. Los pagos no entran por la
 API: el cliente solo los lee, por sus propios medios de solo lectura.
 
+El contrato de la API para el cliente externo está en [`api-integraciones.md`](api-integraciones.md)
+(y su OpenAPI); este documento es el análisis de diseño.
+
 Fuentes leídas: `docs/product-mvp-restaurante.md`, `docs/tech-validation-restaurante.md`,
 `prisma/schema.prisma` y el código citado en cada sección.
 
