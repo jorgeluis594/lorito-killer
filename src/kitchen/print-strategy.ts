@@ -33,7 +33,22 @@ export const kitchenTicketPrintStrategy: PrintJobStrategy<KitchenTicketContentIn
               },
               items: {
                 include: {
-                  orderItem: { select: { quantity: true } },
+                  orderItem: {
+                    select: {
+                      quantity: true,
+                      modifiers: {
+                        select: {
+                          modifierName: true,
+                          optionName: true,
+                          quantity: true,
+                        },
+                        orderBy: [
+                          { sortOrder: "asc" },
+                          { modifierName: "asc" },
+                        ],
+                      },
+                    },
+                  },
                   cancellations: { select: { quantity: true } },
                 },
                 orderBy: { createdAt: "asc" },
@@ -77,6 +92,8 @@ export const kitchenTicketPrintStrategy: PrintJobStrategy<KitchenTicketContentIn
                 )
               : undefined,
             notes: item.notes,
+            // Sin costos; una línea anterior a los modificadores no tiene copias.
+            modifiers: item.orderItem.modifiers ?? [],
           })),
       };
     },
