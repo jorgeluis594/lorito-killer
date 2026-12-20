@@ -71,6 +71,7 @@ describe("reporte de la caja", () => {
   test("la venta saldada muestra cobrado en este turno y abonos anteriores", async () => {
     mocks.listShiftReportData.mockResolvedValue({
       otherOrders: [],
+      customerNames: {},
       payments: [
         {
           id: "p2",
@@ -133,6 +134,7 @@ describe("reporte de la caja", () => {
         },
       ],
       priorPayments: [],
+      customerNames: {},
     });
     const { text } = await renderReport(shift([]));
 
@@ -144,5 +146,32 @@ describe("reporte de la caja", () => {
     expect(text).toMatch(
       /Anulado por Ana de prueba el .* · Motivo: monto mal digitado/,
     );
+  });
+});
+
+describe("reporte de la caja: clientes", () => {
+  test("un abono anulado de un pedido pagado en el mismo turno muestra su cliente", async () => {
+    mocks.listShiftReportData.mockResolvedValue({
+      otherOrders: [],
+      customerNames: { "web-1001": "Rosa de prueba" },
+      payments: [
+        {
+          id: "p0",
+          orderId: "web-1001",
+          method: "CASH",
+          amount: "150.00",
+          balanceAfter: "828.00",
+          createdAt: new Date("2026-12-20T14:00:00Z"),
+          voidedAt: new Date("2026-12-20T16:00:00Z"),
+        },
+      ],
+      priorPayments: [],
+    });
+    const { text } = await renderReport(
+      shift([order("web-1001", { externalRef: "web-1001" })]),
+    );
+
+    expect(text).toContain("Rosa de prueba");
+    expect(text).not.toContain("Sin cliente");
   });
 });

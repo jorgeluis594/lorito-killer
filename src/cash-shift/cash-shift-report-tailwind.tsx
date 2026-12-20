@@ -34,8 +34,12 @@ const PAYMENT_METHOD_LABEL = {
   WALLET: "Billetera digital",
 } as const;
 
-const toShiftOrder = (order: Order): ShiftOrder => ({
+const toShiftOrder = (
+  order: Order,
+  customerNames: Record<string, string>,
+): ShiftOrder => ({
   id: order.id!,
+  customerName: customerNames[order.id!] ?? null,
   externalRef: order.externalRef ?? null,
   cancelled: order.status === "cancelled",
   paid: order.paymentStatus === "paid",
@@ -82,11 +86,13 @@ export default async function CashShiftReportTw({
     return <p>Error cargando página, comuniquese con soporte</p>;
   }
 
-  const reportData = await listShiftReportData(cashShift.id);
+  const { customerNames, ...reportData } = await listShiftReportData(
+    cashShift.id,
+  );
   const report = buildShiftReport({
     cashShiftId: cashShift.id,
     initialAmount: cashShift.initialAmount,
-    orders: cashShift.orders.map(toShiftOrder),
+    orders: cashShift.orders.map((order) => toShiftOrder(order, customerNames)),
     ...reportData,
   });
   const saleById = new Map(report.sales.map((sale) => [sale.orderId, sale]));
@@ -373,8 +379,9 @@ export default async function CashShiftReportTw({
           <div className="overflow-auto w-screen pr-7">
             <Table className="max-w-[1100px] mt-2">
               <TableCaption>
-                Abonos registrados en este turno sobre pedidos que no quedaron
-                pagados en él. Un abono anulado no suma.
+                Abonos vigentes registrados en este turno sobre pedidos que no
+                quedaron pagados en él. Los abonos anulados del turno se listan
+                siempre y no suman.
               </TableCaption>
               <TableHeader>
                 <TableRow>

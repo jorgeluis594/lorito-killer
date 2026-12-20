@@ -227,6 +227,9 @@ export const prismaCashShiftToCashShift = async <T extends CashShift>(
       : await prisma().order.findMany({
           where: {
             id: { in: foreignIds },
+            // Nunca entre empresas: sin empresa (turnos antiguos) el alcance
+            // son los pedidos con pagos en esta misma caja.
+            payments: { some: { cashShiftId: prismaCashShift.id } },
             ...(prismaCashShift.companyId
               ? { companyId: prismaCashShift.companyId }
               : {}),
@@ -437,6 +440,8 @@ export type ShiftReportData = {
   otherOrders: ShiftOrder[];
   /** Pagos vigentes de las ventas de la caja con `externalRef`, de todas las cajas. */
   priorPayments: PriorPayment[];
+  /** Cliente de cada pedido con pagos en la caja, también los de la propia caja. */
+  customerNames: Record<string, string>;
 };
 
 /** Lecturas que solo necesita la página del reporte de la caja (no cada render). */
@@ -479,8 +484,11 @@ export const listShiftReportData = async (
     }),
   ]);
 
+  const customerNames: Record<string, string> = {};
   const otherOrders = new Map<string, ShiftOrder>();
   for (const row of rows) {
+    if (row.order.customer?.legalName)
+      customerNames[row.order.id] = row.order.customer.legalName;
     if (row.order.cashShiftId === shiftId) continue;
     otherOrders.set(row.order.id, {
       ...prismaOrderToShiftOrder(row.order),
@@ -502,5 +510,6 @@ export const listShiftReportData = async (
     })),
     otherOrders: [...otherOrders.values()],
     priorPayments: priorRows,
+    customerNames,
   };
 };
