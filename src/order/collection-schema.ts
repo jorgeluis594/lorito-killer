@@ -57,6 +57,8 @@ export const VerifyOrderCollectionSchema = z
   .object({
     orderId: z.string().uuid(),
     collectionId: z.string().uuid(),
+    /** Qué intento se consulta: cobrar (abono o saldo) o emitir sin pago. */
+    kind: z.enum(["collect", "emit"]),
   })
   .strict();
 export type VerifyOrderCollectionInput = z.infer<
@@ -99,6 +101,7 @@ export type CollectionFailureReason =
   | "no_cash_shift"
   | "payment_invalid"
   | "stock"
+  | "stock_unverifiable"
   | "document_failed";
 
 export type CollectionFailure = Readonly<{
@@ -148,6 +151,8 @@ export const COLLECTION_MESSAGES = {
   no_cash_shift: () => "Abre la caja para cobrar",
   stock: (f: { productName: string; available: number; required: number }) =>
     `No hay stock suficiente de ${f.productName} (disponible ${f.available}, se necesitan ${f.required})`,
+  stock_unverifiable: () =>
+    "No se pudo verificar el stock de un producto del pedido. Revisa que siga existiendo y vuelve a intentar",
   document_failed_settle: (cause?: string) =>
     `No se registró el pago: no se pudo generar el comprobante${cause ? ` (${cause})` : ""}`,
   document_failed_emit: (cause?: string) =>

@@ -344,9 +344,11 @@ export const CollectOrderPaymentSchema = z.object({
 
 ### 5.9 `verifyOrderCollection`, `settleOrder` y `buildPayments`
 
-- `verifyOrderCollection({ orderId, collectionId })` (`payments:create`):
+- `verifyOrderCollection({ orderId, collectionId, kind })` (`payments:create`; `kind` = `collect` o `emit`, el intento que se consulta):
   `{ registered: true; result } | { registered: false; order: CollectibleOrderView }`. Busca pagos con ese
-  `collectionId`; en una emisión, `registered` si el pedido tiene documento. La UI bloquea **Cobrar** y **Emitir
+  `collectionId`: un intento `collect` está registrado solo si existe ese pago; un intento `emit` lo está además si el pedido
+  tiene documento, y solo en pedidos por cobrar (con `externalRef` y sin sesión): un pedido de mesa o histórico con documento
+  nunca responde «emitido». La UI bloquea **Cobrar** y **Emitir
   comprobante** del pedido mientras un intento esté sin respuesta. Un reenvío con el mismo `collectionId` nunca crea otro
   pago (paso 2 y unicidad parcial (`orderId`, `collectionId`, `method`)). La búsqueda exige que el pedido sea de la
   empresa de la sesión; uno ajeno responde como inexistente.

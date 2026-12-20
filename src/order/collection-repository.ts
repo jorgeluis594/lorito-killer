@@ -447,15 +447,22 @@ export async function findCollectionResult(
   companyId: string,
   orderId: string,
   collectionId: string,
+  kind: "collect" | "emit",
 ): Promise<{ result: CollectionResult | null } | undefined> {
   const db = prisma();
   const order = await db.order.findFirst({
     where: { id: orderId, companyId },
-    select: { id: true, total: true },
+    select: { id: true, total: true, externalRef: true, tableSessionId: true },
   });
   if (!order) return undefined;
+  // Solo un intento de emisión sobre un pedido por cobrar (de la integración,
+  // sin sesión) se reconoce por el documento; un cobro exige su pago.
+  const emission =
+    kind === "emit" &&
+    order.externalRef !== null &&
+    order.tableSessionId === null;
   return {
-    result: await recordedResult(db, order, collectionId, { emission: true }),
+    result: await recordedResult(db, order, collectionId, { emission }),
   };
 }
 
@@ -555,6 +562,8 @@ export type CollectionOutcome = Readonly<{
   /** Intentos usados y si un envío duplicado simultáneo se reintentó. */
   attempts: number;
   duplicateRetried: boolean;
+  /** La respuesta es lo ya registrado para ese `collectionId`: no se escribió nada. */
+  replayed: boolean;
 }>;
 
 const randomBackoff = (attempt: number) =>
@@ -576,20 +585,36 @@ export async function collectOrderPayment(
 ): Promise<CollectionOutcome> {
   const restaurant = await deps.isRestaurant(user.companyId);
   let duplicateRetried = false;
+  let replayed = false;
   let stage: CollectionFailedError["stage"] = "lock";
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
+      replayed = false;
       const response = await deps.runInTransaction((tx) => {
         stage = "lock";
-        return collectInTransaction(tx, user, input, restaurant, (s) => {
-          stage = s;
-        });
+        return collectInTransaction(
+          tx,
+          user,
+          input,
+          restaurant,
+          (s) => {
+            stage = s;
+          },
+          () => {
+            replayed = true;
+          },
+        );
       });
-      return { response, attempts: attempt, duplicateRetried };
+      return { response, attempts: attempt, duplicateRetried, replayed };
     } catch (error) {
       if (error instanceof CollectionRejected)
-        return { response: error.failure, attempts: attempt, duplicateRetried };
+        return {
+          response: error.failure,
+          attempts: attempt,
+          duplicateRetried,
+          replayed: false,
+        };
       const duplicate = isCollectionIdConflict(error);
       if (
         (duplicate || isSerializationConflict(error)) &&
@@ -625,6 +650,7 @@ async function collectInTransaction(
   input: CollectOrderPaymentInput,
   restaurant: boolean,
   setStage: (stage: CollectionFailedError["stage"]) => void,
+  onReplay: () => void,
 ): Promise<CollectionResponse> {
   const reject = (failure: CollectionFailure): never => {
     throw new CollectionRejected(failure);
@@ -655,7 +681,10 @@ async function collectInTransaction(
     input.collectionId,
     { emission: false },
   );
-  if (recorded) return { success: true, data: recorded };
+  if (recorded) {
+    onReplay();
+    return { success: true, data: recorded };
+  }
 
   // 3. PAID y predicado. El pedido de la integración sin sesión es el único
   //    que se puede cobrar; uno histórico responde `not_collectible`.
@@ -879,6 +908,13 @@ async function collectInTransaction(
             available: settled.available,
             required: settled.required,
           },
+        ),
+      );
+    if (settled.reason === "stock_unverifiable")
+      return reject(
+        collectionFailure(
+          "stock_unverifiable",
+          COLLECTION_MESSAGES.stock_unverifiable(),
         ),
       );
     setStage("document");

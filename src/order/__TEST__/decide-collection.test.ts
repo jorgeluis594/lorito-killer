@@ -249,12 +249,6 @@ describe("decideCollection", () => {
     expect(result.success && result.balance.toString()).toBe("677.7");
   });
 
-  test("rechaza cobrar o emitir sin caja abierta", () => {
-    // La caja se decide dentro de la transacción: la decisión pura no la
-    // conoce y el repositorio responde no_cash_shift (integración).
-    expect(decideCollection(facts())).toMatchObject({ success: true });
-  });
-
   test("rechaza cobrar un pedido que no está por cobrar", () => {
     expect(
       decideCollection(facts({ order: { isCollectible: false } })),

@@ -667,6 +667,7 @@ describe("cobro de pedidos por cobrar", () => {
     const status = await verifyOrderCollection({
       orderId,
       collectionId: (settle as { collectionId: string }).collectionId,
+      kind: "collect",
     });
     expect(status).toMatchObject({
       success: true,
@@ -690,6 +691,7 @@ describe("cobro de pedidos por cobrar", () => {
     const status = await verifyOrderCollection({
       orderId: second,
       collectionId: randomUUID(),
+      kind: "collect",
     });
     expect(status).toMatchObject({
       success: true,
@@ -703,8 +705,124 @@ describe("cobro de pedidos por cobrar", () => {
       await verifyOrderCollection({
         orderId: foreign,
         collectionId: randomUUID(),
+        kind: "collect",
       }),
     ).toMatchObject({ success: false, reason: "not_collectible" });
+  });
+
+  test("consultar un cobro que no registró nada no responde emitido aunque otro cajero saldó el pedido", async () => {
+    const orderId = await standard();
+    await confirmOrderCollection(
+      settleInput(orderId, { expectedBalance: 978, amount: 978 }),
+    );
+    expect(await db().document.count({ where: { orderId } })).toBe(1);
+    // El abono del cajero A se perdió sin respuesta y nunca se registró.
+    expect(
+      await verifyOrderCollection({
+        orderId,
+        collectionId: randomUUID(),
+        kind: "collect",
+      }),
+    ).toMatchObject({ success: false, reason: "not_collectible" });
+    // Una emisión no registrada del mismo pedido sí se reconoce por su documento.
+    expect(
+      await verifyOrderCollection({
+        orderId,
+        collectionId: randomUUID(),
+        kind: "emit",
+      }),
+    ).toMatchObject({
+      success: true,
+      data: { registered: true, result: { kind: "emitted" } },
+    });
+  });
+
+  test("consultar una emisión de un pedido con documento que no es por cobrar no responde emitido", async () => {
+    const historic = await createOrder({
+      total: 100,
+      externalRef: null,
+      status: "COMPLETED",
+    });
+    await db().document.create({
+      data: {
+        orderId: historic,
+        companyId: company,
+        documentType: "TICKET",
+        series: "NV01",
+        number: 9000 + Math.floor(Math.random() * 900),
+        dateOfIssue: new Date(),
+        netTotal: 100,
+        total: 100,
+        status: "REGISTERED",
+      },
+    });
+    expect(
+      await verifyOrderCollection({
+        orderId: historic,
+        collectionId: randomUUID(),
+        kind: "emit",
+      }),
+    ).toMatchObject({ success: false, reason: "not_collectible" });
+  });
+
+  test("reenviar un cobro ya registrado no vuelve a encolar el envío ni cambia la outbox", async () => {
+    const orderId = await standard();
+    const body = settleInput(orderId, { expectedBalance: 978, amount: 978 });
+    await confirmOrderCollection(body);
+    expect(enqueueDocumentTaxDispatch).toHaveBeenCalledTimes(1);
+    const dispatch = await db().documentTaxDispatch.findFirstOrThrow({
+      where: { document: { orderId } },
+    });
+    await db().documentTaxDispatch.update({
+      where: { id: dispatch.id },
+      data: { status: "FAILED", lastError: "x" },
+    });
+    const again = await confirmOrderCollection(body);
+    expect(again).toMatchObject({ success: true, data: { kind: "settled" } });
+    expect(enqueueDocumentTaxDispatch).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await db().documentTaxDispatch.findUniqueOrThrow({
+          where: { id: dispatch.id },
+        })
+      ).status,
+    ).toBe("FAILED");
+    expect(await db().document.count({ where: { orderId } })).toBe(1);
+  });
+
+  test("una línea con un producto que no se puede verificar responde su propia falla y no registra nada", async () => {
+    const foreignProduct = randomUUID();
+    await db().product.create({
+      data: {
+        id: foreignProduct,
+        companyId: otherCompany,
+        name: "Ajeno",
+        description: "",
+        price: 10,
+        productType: "SINGLE_PRODUCT",
+        unitType: "UNIT",
+        stock: 5,
+      },
+    });
+    const orderId = await createOrder({
+      total: 100,
+      items: [{ productId: foreignProduct, quantity: 1, price: 100 }],
+    });
+    const result = await confirmOrderCollection(
+      settleInput(orderId, {
+        expectedTotal: 100,
+        expectedBalance: 100,
+        amount: 100,
+      }),
+    );
+    expect(result).toMatchObject({
+      success: false,
+      reason: "stock_unverifiable",
+    });
+    expect((result as { message: string }).message).not.toContain(
+      "comprobante",
+    );
+    expect(await counts(orderId)).toMatchObject({ payments: 0, documents: 0 });
   });
 
   test("un cobro con el total cambiado por una revisión no registra nada", async () => {
@@ -742,7 +860,7 @@ describe("cobro de pedidos por cobrar", () => {
     expect(await db().payment.count({ where: { orderId } })).toBe(1);
   });
 
-  test("una revisión y un cobro simultáneos: el cajero recibe total cambiado y no se registra nada", async () => {
+  test("un cobro con una pantalla vieja tras una revisión que subió el total recibe total cambiado y no se registra nada", async () => {
     const orderId = await createOrder({
       total: 978,
       items: [{ quantity: 2, price: 489 }],
@@ -940,7 +1058,11 @@ describe("cobro de pedidos por cobrar", () => {
       documentId: document.id,
     });
     expect(
-      await verifyOrderCollection({ orderId, collectionId: body.collectionId }),
+      await verifyOrderCollection({
+        orderId,
+        collectionId: body.collectionId,
+        kind: "emit",
+      }),
     ).toMatchObject({
       success: true,
       data: {

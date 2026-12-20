@@ -84,7 +84,7 @@ export async function confirmOrderCollection(
 
   const startedAt = Date.now();
   try {
-    const { response } = await collectOrderPayment(user, data);
+    const { response, replayed } = await collectOrderPayment(user, data);
     if (!response.success) {
       log.info("order_payment_rejected", {
         companyId: user.companyId,
@@ -95,6 +95,17 @@ export async function confirmOrderCollection(
       return response;
     }
     const result = response.data;
+    if (replayed) {
+      // Reenvío de lo ya registrado: no se cobra, no se vuelve a encolar el envío.
+      log.info("order_payment_replayed", {
+        companyId: user.companyId,
+        orderId: data.orderId,
+        userId: user.id,
+        collectionId: data.collectionId,
+        kind: result.kind,
+      });
+      return response;
+    }
     log.info("order_payment_collected", {
       companyId: user.companyId,
       orderId: data.orderId,
@@ -139,12 +150,13 @@ export async function verifyOrderCollection(
   const user = auth.data;
   const parsed = VerifyOrderCollectionSchema.safeParse(input);
   if (!parsed.success) return notCollectible();
-  const { orderId, collectionId } = parsed.data;
+  const { orderId, collectionId, kind } = parsed.data;
 
   const found = await findCollectionResult(
     user.companyId,
     orderId,
     collectionId,
+    kind,
   );
   // Un pedido de otra empresa responde como inexistente.
   if (!found) return notCollectible();
