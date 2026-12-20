@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import Decimal from "decimal.js";
-import type { response } from "@/lib/types";
+import type { ErrorResponse, response, successResponse } from "@/lib/types";
 import { plus } from "@/lib/utils";
 import type { Order, OrderItem } from "@/order/types";
 import type { ModifierSelectionInput, SaleModifier } from "@/modifier/types";
@@ -24,12 +24,50 @@ type Dependencies = {
 
 const money = (value: Decimal.Value) => `S/ ${new Decimal(value).toFixed(2)}`;
 
-const lineRejected = (lineIndex: number, message: string): response<never> => ({
+/** Falla de valoración; `productId` y `reason` son para el registro, no para el cliente. */
+export type RetailPricingFailure = ErrorResponse & {
+  productId?: string;
+  reason?: string;
+};
+
+export type RetailPricingResponse =
+  | successResponse<Order>
+  | RetailPricingFailure;
+
+const lineRejected = (
+  lineIndex: number,
+  productId: string,
+  reason: string,
+  message: string,
+): RetailPricingFailure => ({
   success: false,
   type: "LineRejected",
   lineIndex,
+  productId,
+  reason,
   message,
 });
+
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const isValidDiscount = (discount: unknown) =>
+  discount === undefined ||
+  discount === null ||
+  (typeof discount === "object" &&
+    isNumber((discount as { value?: unknown }).value));
+
+/** Los importes que llegan del cliente deben ser números antes de compararlos. */
+const hasInvalidAmounts = (order: Order) =>
+  !isNumber(order.total) ||
+  !isValidDiscount(order.discount) ||
+  order.orderItems.some(
+    (item) =>
+      typeof item.productId !== "string" ||
+      !isNumber(item.productPrice) ||
+      !isNumber(item.quantity) ||
+      !isValidDiscount(item.discount),
+  );
 
 /** Lo elegido en la línea, tal como lo guardó el carrito en sus copias. */
 const selectionsOf = (item: OrderItem): ModifierSelectionInput[] | null => {
@@ -55,12 +93,16 @@ const selectionsOf = (item: OrderItem): ModifierSelectionInput[] | null => {
 export async function priceRetailOrder(
   order: Order,
   { findProducts, findSaleModifiers }: Dependencies,
-): Promise<response<Order>> {
-  if (!order.orderItems.length) {
+): Promise<RetailPricingResponse> {
+  if (!Array.isArray(order.orderItems) || !order.orderItems.length) {
     return {
       success: false,
       message: "Agrega al menos un producto a la venta",
     };
+  }
+
+  if (hasInvalidAmounts(order)) {
+    return { success: false, message: "La venta tiene importes no válidos" };
   }
 
   const productIds = [...new Set(order.orderItems.map((i) => i.productId))];
@@ -79,12 +121,16 @@ export async function priceRetailOrder(
     if (!product) {
       return lineRejected(
         lineIndex,
+        item.productId,
+        "product_unavailable",
         `El producto ${item.productName} ya no está disponible. Quítalo de la venta`,
       );
     }
     if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
       return lineRejected(
         lineIndex,
+        item.productId,
+        "invalid_quantity",
         `La cantidad de ${product.name} debe ser mayor a cero`,
       );
     }
@@ -93,12 +139,21 @@ export async function priceRetailOrder(
     if (!selections) {
       return lineRejected(
         lineIndex,
+        item.productId,
+        "modifier_unavailable",
         "Un modificador ya no está disponible. Edita la línea",
       );
     }
 
     const result = priceCatalogLine({ product, selections, catalog });
-    if (!result.success) return lineRejected(lineIndex, result.message);
+    if (!result.success) {
+      return lineRejected(
+        lineIndex,
+        item.productId,
+        result.reason,
+        result.message,
+      );
+    }
 
     const totals = calculateOrderItemTotals({
       ...item,

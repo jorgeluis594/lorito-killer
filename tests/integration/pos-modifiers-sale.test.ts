@@ -40,6 +40,7 @@ vi.mock("@/document/use_cases/build-and-persist-document", async (original) => {
 });
 
 import prisma from "@/lib/prisma";
+import { log } from "@/lib/log";
 import { create } from "@/order/actions";
 import type { Order, OrderItem } from "@/order/types";
 import {
@@ -117,7 +118,10 @@ afterAll(async () => {
   await f.destroy();
 });
 
+let info: ReturnType<typeof vi.spyOn>;
+
 beforeEach(async () => {
+  info = vi.spyOn(log, "info").mockImplementation(() => undefined);
   mocks.getSession.mockResolvedValue({ user: f.user("cashier") });
   mocks.failDocument.current = false;
   await f.setStockA(10);
@@ -197,6 +201,16 @@ async function register(order: Order) {
 }
 
 describe("venta del POS con modificadores", () => {
+  test("un importe no numérico responde sin lanzar y no registra nada", async () => {
+    const before = await counts();
+    const result = await register(
+      sale([line({ productPrice: "abc" as unknown as number })]),
+    );
+
+    expect(result).toMatchObject({ success: false });
+    expect(await counts()).toEqual(before);
+  });
+
   test("guarda el precio del servidor, la huella y las copias de lo elegido", async () => {
     const result = await register(
       sale([line({ quantity: 2, netTotal: 66, total: 66 })]),
@@ -260,6 +274,13 @@ describe("venta del POS con modificadores", () => {
       previousTotal: 53,
     });
     expect(await counts()).toEqual(before);
+    expect(info).toHaveBeenCalledWith("retail_price_changed", {
+      companyId: f.ids.company,
+      userId: f.ids.cashier,
+      lineCount: 2,
+      total: 54.5,
+      previousTotal: 53,
+    });
   });
 
   test("un producto sin modificadores se vende con su precio", async () => {
@@ -298,6 +319,14 @@ describe("venta del POS con modificadores", () => {
         }),
       ]),
     );
+    expect(info).toHaveBeenCalledWith("catalog_line_rejected", {
+      companyId: f.ids.company,
+      productId: f.ids.productA,
+      lineIndex: 0,
+      reason: "modifier_unavailable",
+    });
+    expect(result).not.toHaveProperty("productId");
+    expect(result).not.toHaveProperty("reason");
 
     expect(result).toMatchObject({
       success: false,

@@ -417,4 +417,31 @@ describe("priceRetailOrder", () => {
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.total).toBe(10);
   });
+
+  test("un importe que no es número se rechaza como respuesta y no lanza", async () => {
+    const bad = [
+      order([line({ productPrice: "abc" as unknown as number })]),
+      order([line({ productPrice: null as unknown as number })]),
+      { ...order([line()]), total: undefined as unknown as number },
+      order([
+        line({ discount: { type: "amount", value: "x" as unknown as number } }),
+      ]),
+      order([line({ quantity: "2" as unknown as number })]),
+    ];
+
+    for (const input of bad) {
+      const result = await price(input);
+      expect(result).toMatchObject({ success: false });
+      expect(result).not.toHaveProperty("type", "PriceChanged");
+    }
+  });
+
+  test("una línea rechazada lleva producto y motivo para el registro", async () => {
+    const result = await price(order([line({ productId: "ajeno" })]));
+    expect(result).toMatchObject({
+      type: "LineRejected",
+      productId: "ajeno",
+      reason: "product_unavailable",
+    });
+  });
 });

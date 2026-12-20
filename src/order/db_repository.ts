@@ -445,7 +445,13 @@ export const create = async (order: Order): Promise<response<Order>> => {
     });
 
     const createdOrderItemsResponses = await Promise.all(
-      orderItems.map((oi) => addOrderItem(createdOrderResponse.id, createdOrderResponse.companyId ?? order.companyId, oi)),
+      orderItems.map((oi) =>
+        addOrderItem(
+          createdOrderResponse.id,
+          createdOrderResponse.companyId ?? order.companyId,
+          oi,
+        ),
+      ),
     );
 
     const { discountType, discountValue, ...createdOrderData } =

@@ -122,7 +122,26 @@ export const create = protectedAction(
       findSaleModifiers: (productIds) =>
         findSaleModifiers(user.companyId, productIds),
     });
-    if (!pricedResponse.success) return pricedResponse;
+    if (!pricedResponse.success) {
+      const { productId, reason, ...failure } = pricedResponse;
+      if (failure.type === "PriceChanged") {
+        log.info("retail_price_changed", {
+          companyId: user.companyId,
+          userId: user.id,
+          lineCount: order.orderItems.length,
+          total: failure.total,
+          previousTotal: failure.previousTotal,
+        });
+      } else if (failure.type === "LineRejected") {
+        log.info("catalog_line_rejected", {
+          companyId: user.companyId,
+          productId,
+          lineIndex: failure.lineIndex,
+          reason,
+        });
+      }
+      return failure;
+    }
     const pricedOrder = pricedResponse.data;
 
     const orderToCreate: Order = {
