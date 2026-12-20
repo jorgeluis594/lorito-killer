@@ -30,6 +30,7 @@ import { getMany } from "@/product/api_repository";
 import { isDishProduct, type Product } from "@/product/types";
 import type { ErrorResponse } from "@/lib/types";
 import type { TableSession } from "../types";
+import { mergeSaleLine } from "@/modifier/use-cases/merge-sale-line";
 import {
   releaseLabel,
   serviceChannel,
@@ -171,26 +172,26 @@ export function TableOrderView({
   function add(product: Product) {
     if (!product.id || !editable || busyRef.current) return;
     roundIdRef.current = null;
-    const existing = isDishProduct(product)
-      ? undefined
-      : draft.items.find((item) => item.productId === product.id);
+    // Desde la grilla no hay selector: la línea no lleva modificadores.
     draft.edit(
-      existing
-        ? draft.items.map((item) =>
-            item.productId === product.id
-              ? { ...item, quantity: item.quantity + 1 }
-              : item,
-          )
-        : [
-            ...draft.items,
-            {
-              productId: product.id,
-              productName: product.name,
-              productPrice: product.price,
-              quantity: 1,
-              notes: "",
-            },
-          ],
+      mergeSaleLine(
+        draft.items,
+        {
+          productId: product.id,
+          productName: product.name,
+          productPrice: product.price,
+          quantity: 1,
+          notes: "",
+          modifiersKey: "",
+          modifiers: [],
+          selections: [],
+        },
+        {
+          editingIndex: null,
+          isDish: isDishProduct(product),
+          source: "grid",
+        },
+      ).lines,
     );
   }
 

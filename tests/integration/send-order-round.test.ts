@@ -648,4 +648,73 @@ describe("submitOrderRound PostgreSQL integration", () => {
       await prisma().orderRound.count({ where: { orderId: ids.order } }),
     ).toBe(rounds);
   });
+
+  test("un borrador viejo sin modifiers se lee y se envía; uno nuevo guarda precio y copia [P13]", async () => {
+    const draftBase = {
+      companyId: ids.company,
+      userId: ids.user,
+      sessionId: ids.session,
+    };
+    const current = await prisma().tableSession.update({
+      where: { id: ids.session },
+      data: {
+        draft: [
+          {
+            productId: ids.service,
+            productName: "Cubierto",
+            productPrice: 2,
+            quantity: 1,
+            notes: "",
+          },
+        ],
+        draftRevision: { increment: 1 },
+      },
+    });
+    const read = await updateTableDraft({
+      ...draftBase,
+      revision: current.draftRevision,
+      operation: "read",
+    });
+    expect(read.success, JSON.stringify(read)).toBe(true);
+    const sent = await submitOrderRound({
+      ...draftBase,
+      draftRevision: current.draftRevision,
+      roundId: randomUUID(),
+      items: read.success ? read.data.items ?? [] : [],
+    });
+    expect(sent.success, JSON.stringify(sent)).toBe(true);
+
+    const fresh = await prisma().tableSession.findUniqueOrThrow({
+      where: { id: ids.session },
+    });
+    const saved = await updateTableDraft({
+      ...draftBase,
+      revision: fresh.draftRevision,
+      operation: "save",
+      items: [
+        {
+          productId: ids.burger,
+          quantity: 1,
+          modifiers: [{ modifierId: ids.cheese, quantity: 1 }],
+        },
+      ],
+    });
+    expect(saved.success, JSON.stringify(saved)).toBe(true);
+    const stored = (
+      await prisma().tableSession.findUniqueOrThrow({
+        where: { id: ids.session },
+      })
+    ).draft as Array<Record<string, unknown>>;
+    expect(stored).toEqual([
+      expect.objectContaining({
+        productPrice: 29.5,
+        modifiersKey: `${ids.cheeseOption}:1`,
+        selections: [{ modifierId: ids.cheese, quantity: 1 }],
+      }),
+    ]);
+    await prisma().tableSession.update({
+      where: { id: ids.session },
+      data: { draft: [], draftRevision: { increment: 1 } },
+    });
+  });
 });

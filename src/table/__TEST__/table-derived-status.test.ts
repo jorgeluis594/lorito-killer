@@ -7,6 +7,10 @@ const item = {
   productName: "Café",
   productPrice: 5,
   quantity: 1,
+  notes: "",
+  modifiersKey: "",
+  modifiers: [],
+  selections: [],
 };
 
 function table(session?: Partial<TableSession>): Table {

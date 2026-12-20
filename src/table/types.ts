@@ -1,3 +1,6 @@
+import type { ModifierSelectionInput } from "@/modifier/types";
+import type { OrderItemModifierSnapshot } from "@/order/types";
+
 export type TableSessionStatus =
   | "OPEN"
   | "BILL_REQUESTED"
@@ -9,6 +12,8 @@ export type RoundItem = {
   productId: string;
   quantity: number;
   notes?: string;
+  /** Elecciones del cliente; ausentes = sin modificadores. */
+  modifiers?: ModifierSelectionInput[];
 };
 export type TableOrderItem = {
   id: string;
@@ -111,7 +116,13 @@ export type TableDraftItem = {
   productName: string;
   productPrice: number;
   quantity: number;
-  notes?: string;
+  notes: string;
+  /** Huella de las opciones elegidas; "" sin modificadores. */
+  modifiersKey: string;
+  /** Copia de lo elegido, con el precio ya sumado a `productPrice`. */
+  modifiers: OrderItemModifierSnapshot[];
+  /** Elecciones tal como llegaron: con ellas se vuelve a valorar al enviar. */
+  selections: ModifierSelectionInput[];
 };
 
 export type TableWithSession = Table & {
