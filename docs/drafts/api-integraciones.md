@@ -15,6 +15,8 @@ documento. El análisis de diseño que lo origina (modelo de datos, impacto, rie
   modificadores, y reemplazar las líneas de un pedido cuando hay una revisión nueva.
 - **El cliente no escribe pagos ni comprobantes.** El cajero cobra el pedido en la caja abierta desde el
   ERP, y el comprobante se emite con el flujo normal del ERP. El pedido de la API es una venta normal.
+- **Por ahora hay una sola integración y una sola empresa.** La autenticación es un token fijo y la empresa
+  es la configurada en el ERP (§2).
 - **El precio de la línea lo fija el cliente.** El ERP lo guarda tal cual, sin sumar costos ni recalcular.
   Los costos de los modificadores se copian a la línea como detalle informativo.
 
@@ -23,14 +25,15 @@ documento. El análisis de diseño que lo origina (modelo de datos, impacto, rie
 | Elemento | Regla |
 | --- | --- |
 | Credencial | Token Bearer: `Authorization: Bearer <token>` en cada petición |
-| Cliente de API | Cada token pertenece a un cliente de API registrado en el ERP, con un nombre que la UI del ERP muestra («Gestionado por <nombre>») |
-| Empresas | Cada cliente tiene una lista de empresas permitidas; el `companyId` de cada petición debe estar en ella |
-| Permisos | `modifiers:write` (sincronizar modificadores) y `orders:write` (crear pedidos y reemplazar líneas) |
-| Cliente inactivo | Un cliente desactivado responde `401` |
-| Alcance de lectura y escritura | Un cliente solo ve y modifica lo que él mismo creó; no toca lo de otro cliente ni lo creado en el ERP |
+| Token | Fijo: no expira ni se refresca. Es el valor de `INTEGRATION_API_TOKEN` en el ERP; el cliente lo guarda en su propia configuración |
+| Comparación | El ERP compara el token en tiempo constante |
+| Empresa | Una sola: la que el ERP tiene en `INTEGRATION_COMPANY_ID`. El cliente **no envía** `companyId`; todo se crea y se lee en esa empresa. Si el cuerpo trae `companyId` y es distinto, `403 EMPRESA_NO_PERMITIDA` y no se escribe nada |
+| Nombre | `INTEGRATION_NAME` (opcional) es el nombre que la UI del ERP muestra en «Gestionado por <nombre>» |
+| Sin configurar | Si el ERP no tiene `INTEGRATION_API_TOKEN` o `INTEGRATION_COMPANY_ID`, toda ruta responde `503 INTEGRACION_NO_CONFIGURADA` y no ejecuta nada |
+| Alcance | La API solo crea y actualiza lo que ella misma creó (filas con `externalRef`); nunca toca lo creado en el ERP |
+| Rotación | Cambiar el valor en el ERP y en el cliente y redesplegar ambos; mientras no coincidan, las peticiones responden `401` |
 
-El token se guarda en el ERP solo como hash; no se puede recuperar. Quién lo emite y cómo se entrega es
-la pregunta 6.
+No hay clientes registrados, permisos ni alcance por cliente.
 
 ## 3. Convenciones
 
@@ -41,9 +44,9 @@ la pregunta 6.
 | Importes | Texto decimal con exactamente dos decimales, punto como separador: `"29.50"`, `"-5.00"`. Un importe con más o menos decimales, o no numérico, responde `400` |
 | Cantidades | `cantidad` de una línea es un número JSON (entero si el producto se vende por unidad; decimal si se vende por peso). `cantidad` de un modificador es un entero ≥ 1 |
 | Identificadores | `id` del ERP (UUID, texto). `referenciaExterna` es el identificador del cliente, texto libre |
-| Empresa | `companyId` va en el cuerpo de cada petición |
+| Empresa | No se envía: es `INTEGRATION_COMPANY_ID` (§2) |
 | Idempotencia | Toda escritura se identifica con una `referenciaExterna`. Repetir la petición con la misma referencia nunca duplica; el detalle está en cada ruta |
-| Unicidad de referencias | Una `referenciaExterna` es única por (empresa, cliente de API). Dos clientes pueden usar la misma sin conflicto |
+| Unicidad de referencias | Una `referenciaExterna` es única por empresa, dentro de cada tipo: modificador, opción, pedido y (dentro de su pedido) línea |
 
 ### Formato de error común
 
@@ -69,18 +72,20 @@ y lista cada campo en falla.
 | HTTP | Cuándo | `codigo` |
 | --- | --- | --- |
 | 400 | JSON mal formado, campo faltante o con formato inválido, o un modificador con `costo` y `opciones` a la vez | `SOLICITUD_INVALIDA`, `COSTO_Y_OPCIONES` |
-| 401 | Token ausente, inválido, revocado o de un cliente inactivo | `NO_AUTENTICADO` |
-| 403 | Empresa fuera de las permitidas o permiso faltante | `EMPRESA_NO_PERMITIDA`, `PERMISO_INSUFICIENTE` |
-| 404 | Pedido, cliente, vendedor o producto inexistente en esa empresa (o pedido que no es de este cliente) | `NO_ENCONTRADO` |
-| 409 | Conflicto de estado | `REVISION_OBSOLETA`, `PEDIDO_CON_COMPROBANTE` |
+| 401 | Token ausente o distinto del configurado | `NO_AUTENTICADO` |
+| 403 | `companyId` del cuerpo distinto de la empresa configurada | `EMPRESA_NO_PERMITIDA` |
+| 404 | Pedido, cliente, vendedor o producto inexistente en esa empresa (o pedido creado en el ERP) | `NO_ENCONTRADO` |
+| 409 | Conflicto de estado o de referencia | `REVISION_OBSOLETA`, `PEDIDO_CON_COMPROBANTE`, `REFERENCIA_EN_USO` |
 | 422 | Regla de negocio incumplida | `MODIFICADOR_DESCONOCIDO`, `OPCION_DESCONOCIDA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `SKU_AMBIGUO`, `CANTIDAD_INVALIDA` |
 | 5xx | Fallo del ERP; el resultado es dudoso | `ERROR_INTERNO` |
+| 503 | El ERP no tiene configurados el token o la empresa de la integración; no se ejecutó nada | `INTEGRACION_NO_CONFIGURADA` |
 
 ### Ante un 5xx o un corte de red
 
 El resultado es dudoso: puede que el ERP haya guardado la petición o no. El cliente **repite la misma
 petición con la misma `referenciaExterna`**. Es seguro porque todas las rutas son idempotentes: si ya se
-aplicó, el ERP devuelve lo ya creado; si no, lo crea. Los `4xx` no se reintentan sin corregir la causa.
+aplicó, el ERP devuelve lo ya creado; si no, lo crea. Los `4xx` no se reintentan sin corregir la causa. Un
+`503 INTEGRACION_NO_CONFIGURADA` no ejecutó nada: es un error de despliegue del ERP, no del token del cliente.
 
 ## 4. Conceptos
 
@@ -114,13 +119,11 @@ ERP, solo muestran lo que un cliente puede enviar.
 En ambos el ERP **respeta** el `precioUnitario` recibido. En el ejemplo A, el precio que el cliente envía
 coincide con precio del producto más los costos elegidos, pero el ERP no lo verifica.
 
-Datos comunes de los ejemplos: empresa `9f1c0c7e-0000-0000-0000-000000000001`.
-
 ### 5.1 Sincronizar un modificador
 
-`PUT /api/integrations/v1/modifiers/{referenciaExterna}` · permiso `modifiers:write`
+`PUT /api/integrations/v1/modifiers/{referenciaExterna}`
 
-Crea el modificador si la `referenciaExterna` no existe para ese cliente y empresa, y lo reemplaza por el
+Crea el modificador si la `referenciaExterna` no existe en la empresa, y lo reemplaza por el
 estado enviado si existe. El cuerpo es el **estado completo**. Sirve para crear, actualizar y desactivar.
 
 **Parámetro de ruta**
@@ -133,11 +136,11 @@ estado enviado si existe. El cuerpo es el **estado completo**. Sirve para crear,
 
 | Campo | Tipo | Obligatorio | Reglas |
 | --- | --- | --- | --- |
-| `companyId` | UUID | Sí | Empresa permitida para el token |
+| `companyId` | UUID | No | No se envía (§2). Si viene y es distinto de la empresa configurada: `403 EMPRESA_NO_PERMITIDA` |
 | `nombre` | texto | Sí | No vacío |
 | `costo` | importe | Sí, si no hay `opciones` | Dos decimales; cero y negativo válidos. Con `opciones`: `400 COSTO_Y_OPCIONES` |
 | `opciones` | lista | Sí, si no hay `costo` | Al menos una. Con `costo`: `400 COSTO_Y_OPCIONES`. Una opción que existía y no viene en la lista se **desactiva**, no se borra |
-| `opciones[].referenciaExterna` | texto | Sí | Única dentro del modificador; repetida: `400` |
+| `opciones[].referenciaExterna` | texto | Sí | Única en la empresa, entre las opciones de todos los modificadores. Repetida dentro del cuerpo: `400`; ya usada por una opción de otro modificador: `409 REFERENCIA_EN_USO` |
 | `opciones[].nombre` | texto | Sí | No vacío |
 | `opciones[].costo` | importe | Sí | Dos decimales; cero y negativo válidos |
 | `opciones[].activo` | booleano | No (`true`) | `false` desactiva la opción |
@@ -160,7 +163,7 @@ estado enviado si existe. El cuerpo es el **estado completo**. Sirve para crear,
 | `opciones` | lista | `{ id, referenciaExterna, activo }` por cada opción, desactivadas incluidas; vacía si no tiene opciones |
 
 **Errores de esta ruta**: `400` (cuerpo inválido, `COSTO_Y_OPCIONES`, referencia de opción repetida),
-`401`, `403`, `404` (un producto de `productos` no existe en la empresa), `422 SKU_AMBIGUO` (un `sku` que
+`401`, `403`, `404`, `409 REFERENCIA_EN_USO` (un producto de `productos` no existe en la empresa), `422 SKU_AMBIGUO` (un `sku` que
 coincide con más de un producto).
 
 **Idempotencia**: la misma petición dos veces responde `200` con el mismo contenido y no cambia nada. Enviar
@@ -172,7 +175,6 @@ un cuerpo distinto con la misma referencia es una actualización.
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "nombre": "Punto de cocción",
   "minimo": 1,
   "maximo": 1,
@@ -210,7 +212,6 @@ Respuesta `201`:
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "nombre": "Extra queso",
   "costo": "3.00",
   "minimo": 0,
@@ -247,7 +248,6 @@ Los otros modificadores del ejemplo A se sincronizan igual:
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "nombre": "Talla",
   "minimo": 1,
   "maximo": 1,
@@ -285,7 +285,6 @@ Respuesta `201`:
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "nombre": "Manga larga",
   "costo": "10.00",
   "minimo": 0,
@@ -311,7 +310,7 @@ Respuesta `201`:
 
 ### 5.2 Crear un pedido
 
-`POST /api/integrations/v1/orders` · permiso `orders:write`
+`POST /api/integrations/v1/orders`
 
 Crea una venta normal del ERP, pendiente de cobro, con sus líneas y modificadores. Nace sin pagos, sin
 comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobro en caja.
@@ -320,7 +319,7 @@ comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobr
 
 | Campo | Tipo | Obligatorio | Reglas |
 | --- | --- | --- | --- |
-| `companyId` | UUID | Sí | Empresa permitida para el token |
+| `companyId` | UUID | No | No se envía (§2). Si viene y es distinto de la empresa configurada: `403 EMPRESA_NO_PERMITIDA` |
 | `referenciaExterna` | texto | Sí | Identificador del pedido en el cliente; clave de idempotencia |
 | `clienteId` | UUID | No | Cliente del ERP, de la misma empresa; si no existe: `404` |
 | `vendedorId` | UUID | No | Usuario vendedor del ERP, de la misma empresa; si no existe: `404` |
@@ -333,7 +332,7 @@ comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobr
 | `lineas[].cantidad` | número | Sí | Mayor que 0. Entera si el producto es por unidad, decimal si es por peso; si no: `422 CANTIDAD_INVALIDA` |
 | `lineas[].precioUnitario` | importe | Sí | ≥ 0. El ERP lo guarda tal cual; no suma costos ni recalcula |
 | `lineas[].modificadores` | lista | No | Modificadores elegidos; `[]` o ausente = ninguno |
-| `lineas[].modificadores[].modificadorReferencia` | texto | Sí | Referencia de un modificador de este cliente; si no existe: `422 MODIFICADOR_DESCONOCIDO` |
+| `lineas[].modificadores[].modificadorReferencia` | texto | Sí | Referencia de un modificador ya sincronizado; si no existe: `422 MODIFICADOR_DESCONOCIDO` |
 | `lineas[].modificadores[].opcionReferencia` | texto | Solo si el modificador tiene opciones | Referencia de una opción de ese modificador. Falta en un modificador con opciones: `422 OPCION_REQUERIDA`; presente en uno sin opciones: `422 OPCION_NO_APLICA`; no existe en el modificador: `422 OPCION_DESCONOCIDA` |
 | `lineas[].modificadores[].cantidad` | entero | No (`1`) | ≥ 1; veces que se elige |
 
@@ -372,7 +371,7 @@ Un modificador u opción **inactivo** se rechaza en una línea nueva con el mism
 `TOTAL_NO_COINCIDE`, `CANTIDAD_INVALIDA`, `PRECIO_INVALIDO`, `SKU_AMBIGUO`). Ante cualquier error no se crea
 nada: el pedido, las líneas y las copias se guardan en una sola transacción.
 
-**Idempotencia**: si ya existe un pedido **de este cliente** con esa `referenciaExterna`, responde `200` con
+**Idempotencia**: si ya existe un pedido con esa `referenciaExterna`, responde `200` con
 `reutilizado: true` y el pedido actual, sin crear nada y sin comparar el cuerpo. Los cambios se hacen con la
 ruta 5.3.
 
@@ -393,7 +392,6 @@ cliente calcula cada precio: 25.00 más los costos elegidos.
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "referenciaExterna": "web-1001",
   "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
   "total": "107.00",
@@ -501,7 +499,6 @@ unitario con sus propias reglas; los costos de los modificadores no se recalcula
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "referenciaExterna": "pedido-0042",
   "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
   "vendedorId": "3d9b7a10-0000-0000-0000-000000000017",
@@ -601,22 +598,22 @@ Respuesta `201`:
 
 ### 5.3 Reemplazar las líneas de un pedido
 
-`PUT /api/integrations/v1/orders/{referenciaExterna}/lines` · permiso `orders:write`
+`PUT /api/integrations/v1/orders/{referenciaExterna}/lines`
 
-Reemplaza las líneas y el total de un pedido creado por **este mismo cliente** por las de una revisión nueva.
+Reemplaza las líneas y el total de un pedido creado por esta API por las de una revisión nueva.
 El cuerpo es el estado completo de las líneas.
 
 **Parámetro de ruta**
 
 | Parámetro | Tipo | Obligatorio | Reglas |
 | --- | --- | --- | --- |
-| `referenciaExterna` | texto | Sí | La del pedido creado con 5.2. Pedido inexistente o de otro cliente: `404` |
+| `referenciaExterna` | texto | Sí | La del pedido creado con 5.2. Pedido inexistente o creado en el ERP: `404` |
 
 **Cuerpo**
 
 | Campo | Tipo | Obligatorio | Reglas |
 | --- | --- | --- | --- |
-| `companyId` | UUID | Sí | Empresa permitida para el token |
+| `companyId` | UUID | No | No se envía (§2). Si viene y es distinto de la empresa configurada: `403 EMPRESA_NO_PERMITIDA` |
 | `revisionReferencia` | texto | Sí | Identificador de la revisión en el cliente; clave de idempotencia |
 | `revisionNumero` | entero | Sí | ≥ 1. Número de la revisión; crece con cada revisión |
 | `total` | importe | Sí | Debe igualar Σ(`cantidad` × `precioUnitario`) de las líneas; si no: `422 TOTAL_NO_COINCIDE` |
@@ -661,7 +658,6 @@ Revisión 2 de `web-1001`: `lin-1` pasa de 2 a 3 unidades, `lin-2` se quita, `li
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "revisionReferencia": "rev-1001-2",
   "revisionNumero": 2,
   "total": "137.50",
@@ -773,7 +769,6 @@ Revisión 2 de `pedido-0042`: `det-3` pasa de 4 a 5 unidades.
 
 ```json
 {
-  "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
   "revisionReferencia": "rev-0042-2",
   "revisionNumero": 2,
   "total": "1021.00",
@@ -883,7 +878,7 @@ compartida, fuera de esta API.
    productos, o se hace único el SKU por empresa para poder aceptar `sku`? Hasta decidirlo, `sku` responde
    `422 SKU_AMBIGUO` si coincide con más de un producto.
 2. **Referencias de modificador y de opción.** Se piden dos: la del modificador (ruta) y la de cada opción
-   (única dentro de su modificador), y la línea referencia ambas. ¿Se acepta, o el cliente debe poder
+   (única en la empresa), y la línea referencia ambas. ¿Se acepta, o el cliente debe poder
    referenciar una opción por una sola referencia?
 3. **`descripcion` de la línea.** Se propone un texto libre que sale en el comprobante junto al producto,
    distinto de `notas` (que no va al comprobante). ¿Se acepta, o ese dato debe ir como modificador?
@@ -895,8 +890,6 @@ compartida, fuera de esta API.
    con el código de «desconocido». ¿Se prefiere un código propio? Y faltan los límites de tamaño: longitud de
    nombres y de `descripcion` (por el límite del comprobante electrónico) y número máximo de líneas por
    petición.
-6. **Emisión del token.** ¿Quién crea un cliente de API y su token (una pantalla de administración del ERP o
-   un procedimiento interno), y un cliente puede tener varias empresas (propuesto) o uno por empresa?
-7. **Precio calculado por el ERP.** Esta API respeta siempre el `precioUnitario`; un cliente de tipo
+6. **Precio calculado por el ERP.** Esta API respeta siempre el `precioUnitario`; un cliente de tipo
    restaurante que quisiera que el ERP sume los costos al precio del producto no está cubierto. ¿Debe la API
    admitirlo (por ejemplo, omitiendo `precioUnitario`) o ese cálculo queda solo para el POS del ERP?

@@ -10,6 +10,10 @@ info:
     El cliente no escribe pagos ni comprobantes: el pedido se cobra y se factura con el flujo normal del ERP.
     El precio unitario de cada línea lo fija el cliente y el ERP lo guarda tal cual.
 
+    Autenticación: token Bearer fijo (variable `INTEGRATION_API_TOKEN` del ERP) y una única empresa
+    (`INTEGRATION_COMPANY_ID`); el cliente no envía `companyId`. Sin esas variables configuradas, toda ruta
+    responde 503 y no ejecuta nada.
+
     Idempotencia: toda escritura lleva una `referenciaExterna`; repetir la petición con la misma referencia
     nunca duplica. Ante un 5xx o un corte de red, el cliente repite la misma petición con la misma referencia.
 
@@ -35,9 +39,7 @@ paths:
       operationId: sincronizarModificador
       summary: Sincronizar un modificador (crear, actualizar o desactivar)
       description: |
-        Permiso: `modifiers:write`.
-
-        Crea el modificador si la `referenciaExterna` no existe para ese cliente y empresa; si existe, lo
+        Crea el modificador si la `referenciaExterna` no existe en la empresa; si existe, lo
         reemplaza por el estado enviado. El cuerpo es el estado completo. Un modificador lleva `costo`
         (sin opciones) o `opciones` (cada una con su costo), nunca ambos. Una opción que existía y no viene
         en la lista se desactiva, no se borra. No hay DELETE: se desactiva con `activo: false`.
@@ -60,7 +62,6 @@ paths:
               restauranteConOpciones:
                 summary: A. Restaurante (datos del cliente) · modificador con opciones · mod-coccion
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "nombre": "Punto de cocción",
                     "minimo": 1,
                     "maximo": 1,
@@ -98,7 +99,6 @@ paths:
               restauranteSinOpciones:
                 summary: A. Restaurante (datos del cliente) · modificador sin opciones · mod-extra-queso
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "nombre": "Extra queso",
                     "costo": "3.00",
                     "minimo": 0,
@@ -114,7 +114,6 @@ paths:
               clienteConOpciones:
                 summary: B. Cliente que fija el precio (datos del cliente) · modificador con opciones · mod-talla
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "nombre": "Talla",
                     "minimo": 1,
                     "maximo": 1,
@@ -152,7 +151,6 @@ paths:
               clienteSinOpciones:
                 summary: B. Cliente que fija el precio (datos del cliente) · modificador sin opciones · mod-manga-larga
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "nombre": "Manga larga",
                     "costo": "10.00",
                     "minimo": 0,
@@ -259,18 +257,20 @@ paths:
           $ref: '#/components/responses/Prohibido'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
         '422':
           $ref: '#/components/responses/ReglaIncumplida'
         '500':
           $ref: '#/components/responses/ErrorInterno'
+        '503':
+          $ref: '#/components/responses/NoConfigurado'
   /orders:
     post:
       tags: [Pedidos]
       operationId: crearPedido
       summary: Crear un pedido
       description: |
-        Permiso: `orders:write`.
-
         Crea una venta normal del ERP, pendiente de cobro, con sus líneas y modificadores. Nace sin pagos, sin
         comprobante, sin caja asociada y sin movimiento de stock: eso lo produce el cobro en caja. El ERP
         guarda el `precioUnitario` recibido tal cual; no suma costos ni recalcula.
@@ -278,7 +278,7 @@ paths:
         Los modificadores referenciados deben estar sincronizados antes. Una sola transacción: ante cualquier
         error no se crea nada.
 
-        Idempotencia: si ya existe un pedido de este cliente con esa `referenciaExterna`, responde 200 con
+        Idempotencia: si ya existe un pedido con esa `referenciaExterna`, responde 200 con
         `reutilizado: true` y el pedido actual, sin crear nada y sin comparar el cuerpo. Los cambios van por
         `PUT /orders/{referenciaExterna}/lines`.
       requestBody:
@@ -291,7 +291,6 @@ paths:
               restaurante:
                 summary: A. Restaurante (datos del cliente) · total 107.00
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "referenciaExterna": "web-1001",
                     "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
                     "total": "107.00",
@@ -360,7 +359,6 @@ paths:
               clienteQueFijaElPrecio:
                 summary: B. Cliente que fija el precio (datos del cliente) · total 978.00
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "referenciaExterna": "pedido-0042",
                     "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
                     "vendedorId": "3d9b7a10-0000-0000-0000-000000000017",
@@ -431,7 +429,7 @@ paths:
                   }
       responses:
         '200':
-          description: Ya existía un pedido de este cliente con esa `referenciaExterna`; se devuelve sin cambios
+          description: Ya existía un pedido con esa `referenciaExterna`; se devuelve sin cambios
           content:
             application/json:
               schema:
@@ -641,15 +639,15 @@ paths:
           $ref: '#/components/responses/ReglaIncumplida'
         '500':
           $ref: '#/components/responses/ErrorInterno'
+        '503':
+          $ref: '#/components/responses/NoConfigurado'
   /orders/{referenciaExterna}/lines:
     put:
       tags: [Pedidos]
       operationId: reemplazarLineasDelPedido
       summary: Reemplazar las líneas de un pedido (revisión nueva)
       description: |
-        Permiso: `orders:write`.
-
-        Reemplaza las líneas y el total de un pedido creado por este mismo cliente. El cuerpo es el estado
+        Reemplaza las líneas y el total de un pedido creado por esta API. El cuerpo es el estado
         completo de las líneas: se emparejan por `lineas[].referenciaExterna`; las existentes se actualizan,
         las nuevas se crean y las ausentes se eliminan. Un modificador u opción inactivo se acepta solo en
         una línea que ya lo tenía. Una sola transacción con el pedido bloqueado: ante cualquier error no
@@ -663,7 +661,7 @@ paths:
         - name: referenciaExterna
           in: path
           required: true
-          description: '`referenciaExterna` del pedido creado con `POST /orders`. Pedido inexistente o de otro cliente: 404'
+          description: '`referenciaExterna` del pedido creado con `POST /orders`. Pedido inexistente o creado en el ERP: 404'
           schema:
             type: string
       requestBody:
@@ -676,7 +674,6 @@ paths:
               restaurante:
                 summary: A. Restaurante (datos del cliente) · web-1001 · total 137.50
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "revisionReferencia": "rev-1001-2",
                     "revisionNumero": 2,
                     "total": "137.50",
@@ -750,7 +747,6 @@ paths:
               clienteQueFijaElPrecio:
                 summary: B. Cliente que fija el precio (datos del cliente) · pedido-0042 · total 1021.00
                 value: {
-                    "companyId": "9f1c0c7e-0000-0000-0000-000000000001",
                     "revisionReferencia": "rev-0042-2",
                     "revisionNumero": 2,
                     "total": "1021.00",
@@ -1036,14 +1032,16 @@ paths:
           $ref: '#/components/responses/ReglaIncumplida'
         '500':
           $ref: '#/components/responses/ErrorInterno'
+        '503':
+          $ref: '#/components/responses/NoConfigurado'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       description: |
-        Token del cliente de API. Cada token pertenece a un cliente registrado en el ERP, con empresas
-        permitidas y permisos (`modifiers:write`, `orders:write`). Un cliente inactivo responde 401.
+        Token fijo, sin expiración ni refresco, igual al valor de `INTEGRATION_API_TOKEN` en el ERP. El ERP lo
+        compara en tiempo constante. Rotación: cambiar el valor en el ERP y en el cliente y redesplegar ambos.
   responses:
     SolicitudInvalida:
       description: JSON mal formado, campo faltante o con formato inválido, o modificador con `costo` y `opciones` a la vez
@@ -1060,7 +1058,7 @@ components:
                   detalle:
                     - campo: costo
     NoAutenticado:
-      description: Token ausente, inválido, revocado o de un cliente inactivo
+      description: Token ausente o distinto del configurado
       content:
         application/json:
           schema:
@@ -1072,7 +1070,7 @@ components:
                   codigo: NO_AUTENTICADO
                   mensaje: Token inválido
     Prohibido:
-      description: Empresa fuera de las permitidas o permiso faltante
+      description: El `companyId` del cuerpo es distinto de la empresa configurada
       content:
         application/json:
           schema:
@@ -1082,9 +1080,9 @@ components:
               value:
                 error:
                   codigo: EMPRESA_NO_PERMITIDA
-                  mensaje: El cliente no tiene permitida esta empresa
+                  mensaje: La empresa enviada no es la de la integración
     NoEncontrado:
-      description: Pedido, cliente, vendedor o producto inexistente en esa empresa, o pedido que no es de este cliente
+      description: Pedido, cliente, vendedor o producto inexistente en esa empresa, o pedido creado en el ERP
       content:
         application/json:
           schema:
@@ -1096,7 +1094,7 @@ components:
                   codigo: NO_ENCONTRADO
                   mensaje: Producto inexistente en la empresa
     Conflicto:
-      description: Conflicto de estado
+      description: Conflicto de estado o de referencia
       content:
         application/json:
           schema:
@@ -1112,6 +1110,11 @@ components:
                 error:
                   codigo: PEDIDO_CON_COMPROBANTE
                   mensaje: El pedido ya tiene un comprobante emitido
+            referenciaEnUso:
+              value:
+                error:
+                  codigo: REFERENCIA_EN_USO
+                  mensaje: La referencia de la opción ya pertenece a otro modificador
     ReglaIncumplida:
       description: Regla de negocio incumplida
       content:
@@ -1137,6 +1140,18 @@ components:
                 error:
                   codigo: TOTAL_NO_COINCIDE
                   mensaje: El total no coincide con la suma de las líneas
+    NoConfigurado:
+      description: El ERP no tiene configurados el token o la empresa de la integración (`INTEGRATION_API_TOKEN`, `INTEGRATION_COMPANY_ID`); no se ejecutó nada
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            noConfigurado:
+              value:
+                error:
+                  codigo: INTEGRACION_NO_CONFIGURADA
+                  mensaje: La integración no está configurada
     ErrorInterno:
       description: Fallo del ERP; el resultado es dudoso. Repetir la misma petición con la misma `referenciaExterna`
       content:
@@ -1180,7 +1195,7 @@ components:
       properties:
         referenciaExterna:
           type: string
-          description: Única dentro del modificador; repetida responde 400
+          description: Única en la empresa, entre las opciones de todos los modificadores. Repetida dentro del cuerpo responde 400; ya usada por una opción de otro modificador responde 409 `REFERENCIA_EN_USO`
         nombre:
           type: string
           minLength: 1
@@ -1195,12 +1210,12 @@ components:
           default: 0
     ModificadorRequest:
       type: object
-      required: [companyId, nombre, productos]
+      required: [nombre, productos]
       properties:
         companyId:
           type: string
           format: uuid
-          description: Empresa permitida para el token
+          description: No se envía; la empresa es la configurada en el ERP (`INTEGRATION_COMPANY_ID`). Si viene y es distinta, 403 `EMPRESA_NO_PERMITIDA`
         nombre:
           type: string
           minLength: 1
@@ -1281,7 +1296,7 @@ components:
       properties:
         modificadorReferencia:
           type: string
-          description: Referencia de un modificador de este cliente. Inexistente o inactivo en una línea nueva responde 422 `MODIFICADOR_DESCONOCIDO`
+          description: Referencia de un modificador ya sincronizado. Inexistente o inactivo en una línea nueva responde 422 `MODIFICADOR_DESCONOCIDO`
         opcionReferencia:
           type: string
           description: Obligatoria si el modificador tiene opciones (`OPCION_REQUERIDA`); prohibida si no tiene (`OPCION_NO_APLICA`). Inexistente o inactiva en una línea nueva responde 422 `OPCION_DESCONOCIDA`
@@ -1319,12 +1334,12 @@ components:
             $ref: '#/components/schemas/ModificadorElegidoRequest'
     PedidoCrearRequest:
       type: object
-      required: [companyId, referenciaExterna, total, lineas]
+      required: [referenciaExterna, total, lineas]
       properties:
         companyId:
           type: string
           format: uuid
-          description: Empresa permitida para el token
+          description: No se envía; la empresa es la configurada en el ERP (`INTEGRATION_COMPANY_ID`). Si viene y es distinta, 403 `EMPRESA_NO_PERMITIDA`
         referenciaExterna:
           type: string
           description: Identificador del pedido en el cliente; clave de idempotencia
@@ -1346,12 +1361,12 @@ components:
             $ref: '#/components/schemas/LineaRequest'
     PedidoReemplazarLineasRequest:
       type: object
-      required: [companyId, revisionReferencia, revisionNumero, total, lineas]
+      required: [revisionReferencia, revisionNumero, total, lineas]
       properties:
         companyId:
           type: string
           format: uuid
-          description: Empresa permitida para el token
+          description: No se envía; la empresa es la configurada en el ERP (`INTEGRATION_COMPANY_ID`). Si viene y es distinta, 403 `EMPRESA_NO_PERMITIDA`
         revisionReferencia:
           type: string
           description: Identificador de la revisión en el cliente; clave de idempotencia
@@ -1462,10 +1477,10 @@ components:
                 - COSTO_Y_OPCIONES
                 - NO_AUTENTICADO
                 - EMPRESA_NO_PERMITIDA
-                - PERMISO_INSUFICIENTE
                 - NO_ENCONTRADO
                 - REVISION_OBSOLETA
                 - PEDIDO_CON_COMPROBANTE
+                - REFERENCIA_EN_USO
                 - MODIFICADOR_DESCONOCIDO
                 - OPCION_DESCONOCIDA
                 - OPCION_REQUERIDA
@@ -1475,6 +1490,7 @@ components:
                 - SKU_AMBIGUO
                 - CANTIDAD_INVALIDA
                 - ERROR_INTERNO
+                - INTEGRACION_NO_CONFIGURADA
             mensaje:
               type: string
               description: Texto legible para personas
