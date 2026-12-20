@@ -29,7 +29,9 @@ const include = {
       orderItems: {
         include: {
           product: true,
-          modifiers: { orderBy: [{ sortOrder: "asc" }, { modifierName: "asc" }] },
+          modifiers: {
+            orderBy: [{ sortOrder: "asc" }, { modifierName: "asc" }],
+          },
         },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       },

@@ -5,7 +5,13 @@ import type { OrderItemModifierSnapshot } from "@/order/types";
 import { TableReceiptSchema } from "@/table/payment-schema";
 import { formatPriceWithoutCurrency } from "@/lib/utils";
 
-const money = z.number().finite().nonnegative().max(9999999).multipleOf(0.01);
+// Sin el tope de 7 dígitos del cobro de mesas: la API acepta totales de más enteros.
+const money = z
+  .number()
+  .finite()
+  .nonnegative()
+  .max(999999999999)
+  .multipleOf(0.01);
 
 export const COLLECTION_METHODS = [
   "debit_card",
@@ -43,7 +49,9 @@ export const CollectOrderPaymentSchema = z
     receipt: TableReceiptSchema.optional(),
   })
   .strict();
-export type CollectOrderPaymentInput = z.infer<typeof CollectOrderPaymentSchema>;
+export type CollectOrderPaymentInput = z.infer<
+  typeof CollectOrderPaymentSchema
+>;
 
 export const VerifyOrderCollectionSchema = z
   .object({
@@ -106,7 +114,9 @@ export type CollectionFailure = Readonly<{
   required?: number;
 }>;
 
-export type CollectionResponse = successResponse<CollectionResult> | CollectionFailure;
+export type CollectionResponse =
+  | successResponse<CollectionResult>
+  | CollectionFailure;
 
 export type VerifyCollectionResponse =
   | successResponse<
@@ -150,7 +160,12 @@ export const collectionFailure = (
   extra: Partial<
     Pick<
       CollectionFailure,
-      "total" | "balance" | "documentId" | "productName" | "available" | "required"
+      | "total"
+      | "balance"
+      | "documentId"
+      | "productName"
+      | "available"
+      | "required"
     >
   > = {},
 ): CollectionFailure => ({ success: false, reason, message, ...extra });

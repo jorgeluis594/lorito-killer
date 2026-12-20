@@ -54,7 +54,9 @@ const order: Order = {
 
 describe("cliente del comprobante", () => {
   test("usa el cliente del documento cuando difiere del del pedido", async () => {
-    const find = vi.fn().mockResolvedValue({ success: true, data: documentCustomer });
+    const find = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: documentCustomer });
     const result = await withDocumentCustomer(
       order,
       { customerId: "customer-document", companyId: "co1" },
@@ -98,9 +100,13 @@ describe("cliente del comprobante", () => {
       data: { ...document, qr: "q", hash: "h", xml: "x" },
     });
     const repository = {
-      findDocument: vi.fn().mockResolvedValue({ success: true, data: document }),
+      findDocument: vi
+        .fn()
+        .mockResolvedValue({ success: true, data: document }),
       getOrder: vi.fn().mockResolvedValue({ success: true, data: order }),
-      updateDocument: vi.fn().mockResolvedValue({ success: true, data: document }),
+      updateDocument: vi
+        .fn()
+        .mockResolvedValue({ success: true, data: document }),
       findCustomer: vi
         .fn()
         .mockResolvedValue({ success: true, data: documentCustomer }),

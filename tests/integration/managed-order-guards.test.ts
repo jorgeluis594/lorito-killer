@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ user: undefined as unknown }));
+vi.mock("@/lib/auth", () => ({
+  getSession: async () => ({ user: session.user }),
+}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
 import prisma from "@/lib/prisma";
 import { submitOrderRound } from "@/order/rounds/db_repository";
+import { cancelOrder } from "@/order/actions";
 
 const ids = {
   company: randomUUID(),
@@ -12,6 +20,8 @@ const ids = {
   session: randomUUID(),
   managedOrder: randomUUID(),
   sessionOrder: randomUUID(),
+  paidOrder: randomUUID(),
+  document: randomUUID(),
   product: randomUUID(),
 };
 
@@ -26,9 +36,17 @@ beforeAll(async () => {
       email: `guards-${ids.user}@example.test`,
       password: "test",
       name: "Ana",
-      role: "WAITER",
+      role: "ADMIN",
     },
   });
+  session.user = {
+    id: ids.user,
+    name: "Ana",
+    email: `guards-${ids.user}@example.test`,
+    companyId: ids.company,
+    role: "ADMIN",
+    active: true,
+  };
   await db().zone.create({
     data: { id: ids.zone, companyId: ids.company, name: "Salón" },
   });
@@ -66,6 +84,34 @@ beforeAll(async () => {
       total: 0,
     },
   });
+  // Pedido gestionado ya saldado, con su comprobante y dentro de la ventana de anulación.
+  await db().order.create({
+    data: {
+      id: ids.paidOrder,
+      companyId: ids.company,
+      orderType: "RETAIL",
+      status: "COMPLETED",
+      paymentStatus: "PAID",
+      externalRef: "ext-order-3",
+      discountAmount: 0,
+      netTotal: 10,
+      total: 10,
+    },
+  });
+  await db().document.create({
+    data: {
+      id: ids.document,
+      orderId: ids.paidOrder,
+      companyId: ids.company,
+      documentType: "TICKET",
+      series: "NV01",
+      number: 1,
+      dateOfIssue: new Date(),
+      netTotal: 10,
+      total: 10,
+      status: "REGISTERED",
+    },
+  });
   // Un pedido gestionado que (por error de datos) tuviera sesión: la ronda
   // tampoco puede escribirle líneas.
   await db().tableSession.create({
@@ -92,6 +138,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db().document.deleteMany({ where: { companyId: ids.company } });
   await db().orderRoundItem.deleteMany({
     where: { orderRound: { order: { companyId: ids.company } } },
   });
@@ -161,5 +208,42 @@ describe("rondas sobre pedidos gestionados", () => {
     expect(
       await db().orderItem.count({ where: { orderId: ids.sessionOrder } }),
     ).toBe(0);
+  });
+});
+
+describe("anulación de pedidos gestionados", () => {
+  test("anular un pedido gestionado pagado responde el mensaje de la integración y no cambia nada [P38]", async () => {
+    const previous = process.env.INTEGRATION_NAME;
+    process.env.INTEGRATION_NAME = "Tienda Web";
+    try {
+      expect(await cancelOrder(ids.paidOrder, "Duplicado")).toEqual({
+        success: false,
+        type: "ManagedExternally",
+        message:
+          "Este pedido lo administra Tienda Web y no se puede anular desde el ERP",
+      });
+    } finally {
+      if (previous === undefined) delete process.env.INTEGRATION_NAME;
+      else process.env.INTEGRATION_NAME = previous;
+    }
+    const order = await db().order.findUniqueOrThrow({
+      where: { id: ids.paidOrder },
+    });
+    expect(order).toMatchObject({
+      status: "COMPLETED",
+      paymentStatus: "PAID",
+      cancellationReason: null,
+    });
+    expect(
+      (await db().document.findUniqueOrThrow({ where: { id: ids.document } }))
+        .status,
+    ).toBe("REGISTERED");
+  });
+
+  test("un pedido gestionado sin comprobante también se rechaza con ese mensaje", async () => {
+    expect(await cancelOrder(ids.managedOrder, "Duplicado")).toMatchObject({
+      success: false,
+      type: "ManagedExternally",
+    });
   });
 });

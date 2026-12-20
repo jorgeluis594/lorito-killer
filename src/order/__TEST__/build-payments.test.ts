@@ -26,7 +26,11 @@ describe("buildPayments", () => {
 
   test("el efectivo recibido debe cubrir el monto a cobrar", () => {
     expect(
-      buildPayments({ ...base, method: "cash", cashReceived: 399.9 }, 400, true),
+      buildPayments(
+        { ...base, method: "cash", cashReceived: 399.9 },
+        400,
+        true,
+      ),
     ).toMatchObject({ success: false });
     expect(
       buildPayments({ ...base, method: "cash", cashReceived: 500 }, 400, false),

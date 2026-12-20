@@ -89,7 +89,9 @@ describe("decideCollection", () => {
       decideCollection(facts({ ...paid, input: { ...paid.input, amount: 0 } })),
     ).toMatchObject({ success: true, kind: "emit" });
     expect(
-      decideCollection(facts({ ...paid, input: { ...paid.input, amount: 10 } })),
+      decideCollection(
+        facts({ ...paid, input: { ...paid.input, amount: 10 } }),
+      ),
     ).toMatchObject({ success: false, reason: "zero_balance" });
   });
 
@@ -100,7 +102,10 @@ describe("decideCollection", () => {
     };
     expect(
       decideCollection(
-        facts({ ...zero, input: { ...zero.input, receiptDocumentType: "receipt" } }),
+        facts({
+          ...zero,
+          input: { ...zero.input, receiptDocumentType: "receipt" },
+        }),
       ),
     ).toMatchObject({
       success: false,
@@ -109,12 +114,18 @@ describe("decideCollection", () => {
     });
     expect(
       decideCollection(
-        facts({ ...zero, input: { ...zero.input, receiptDocumentType: "invoice" } }),
+        facts({
+          ...zero,
+          input: { ...zero.input, receiptDocumentType: "invoice" },
+        }),
       ),
     ).toMatchObject({ reason: "zero_total_document" });
     expect(
       decideCollection(
-        facts({ ...zero, input: { ...zero.input, receiptDocumentType: "ticket" } }),
+        facts({
+          ...zero,
+          input: { ...zero.input, receiptDocumentType: "ticket" },
+        }),
       ),
     ).toMatchObject({ success: true, kind: "emit" });
   });
@@ -129,8 +140,7 @@ describe("decideCollection", () => {
     expect(result).toMatchObject({
       success: false,
       reason: "overpaid",
-      message:
-        "Este pedido tiene pagado de más S/ 50.00 y no se puede cobrar",
+      message: "Este pedido tiene pagado de más S/ 50.00 y no se puede cobrar",
     });
   });
 
@@ -154,7 +164,8 @@ describe("decideCollection", () => {
       reason: "total_changed",
       total: 1021,
       balance: 621,
-      message: "El total del pedido cambió a S/ 1,021.00. El saldo ahora es S/ 621.00",
+      message:
+        "El total del pedido cambió a S/ 1,021.00. El saldo ahora es S/ 621.00",
     });
   });
 
@@ -192,7 +203,8 @@ describe("decideCollection", () => {
       success: false,
       reason: "total_changed",
       balance: 43,
-      message: "El total del pedido cambió a S/ 443.00. Ahora tiene saldo S/ 43.00",
+      message:
+        "El total del pedido cambió a S/ 443.00. Ahora tiene saldo S/ 43.00",
     });
   });
 
@@ -219,7 +231,10 @@ describe("decideCollection", () => {
         input: { amount: 9999, expectedTotal: 1 },
       }),
     );
-    expect(result).toMatchObject({ reason: "already_paid", documentId: "doc-9" });
+    expect(result).toMatchObject({
+      reason: "already_paid",
+      documentId: "doc-9",
+    });
   });
 
   test("con abonos de 100.10 y 200.20 sobre 978.00 un pago de 677.70 salda el pedido", () => {

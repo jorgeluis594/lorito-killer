@@ -97,7 +97,9 @@ async function loadProductLookup(
     : [];
   const componentIds = [
     ...new Set(
-      products.flatMap((p) => p.parentPackageItems.map((i) => i.childProductId)),
+      products.flatMap((p) =>
+        p.parentPackageItems.map((i) => i.childProductId),
+      ),
     ),
   ];
   const components = componentIds.length
@@ -200,7 +202,9 @@ export async function settleOrder(
         success: false,
         reason: "stock",
         productName: transfer.productName,
-        available: (available.get(transfer.productId) ?? new Prisma.Decimal(0)).toNumber(),
+        available: (
+          available.get(transfer.productId) ?? new Prisma.Decimal(0)
+        ).toNumber(),
         required: -transfer.value,
       };
     available.set(

@@ -360,9 +360,11 @@ export async function findCollectibleOrder(
         createdAt: p.createdAt,
         cashShiftId: p.cashShiftId,
         shiftClosed: p.cashShift.status === "CLOSED",
-        collectedByName: confirmedById ? (names.get(confirmedById) ?? null) : null,
+        collectedByName: confirmedById
+          ? names.get(confirmedById) ?? null
+          : null,
         voidedAt: p.voidedAt,
-        voidedByName: p.voidedById ? (names.get(p.voidedById) ?? null) : null,
+        voidedByName: p.voidedById ? names.get(p.voidedById) ?? null : null,
         voidReason: p.voidReason,
       };
     }),
@@ -589,7 +591,10 @@ export async function collectOrderPayment(
       if (error instanceof CollectionRejected)
         return { response: error.failure, attempts: attempt, duplicateRetried };
       const duplicate = isCollectionIdConflict(error);
-      if ((duplicate || isSerializationConflict(error)) && attempt < MAX_ATTEMPTS) {
+      if (
+        (duplicate || isSerializationConflict(error)) &&
+        attempt < MAX_ATTEMPTS
+      ) {
         if (duplicate) {
           duplicateRetried = true;
           log.info("order_payment_duplicate_submission", {
@@ -636,7 +641,10 @@ async function collectInTransaction(
     FOR UPDATE`;
   const order = headers[0];
   if (!order)
-    return collectionFailure("not_collectible", COLLECTION_MESSAGES.not_collectible());
+    return collectionFailure(
+      "not_collectible",
+      COLLECTION_MESSAGES.not_collectible(),
+    );
   const total = new Prisma.Decimal(order.total);
 
   // 2. Un `collectionId` ya registrado en este pedido devuelve lo registrado.
@@ -706,7 +714,10 @@ async function collectInTransaction(
       return reject(
         collectionFailure("payment_invalid", "Elige el medio de pago"),
       );
-    if (!canCollectCash && (input.method === "cash" || input.method === "combine"))
+    if (
+      !canCollectCash &&
+      (input.method === "cash" || input.method === "combine")
+    )
       return reject(
         collectionFailure(
           "payment_invalid",

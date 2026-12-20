@@ -33,7 +33,10 @@ export function buildPayments(
       ? input.contributions
       : { [input.method]: amount };
   if (!amounts)
-    return { success: false, message: "Ingresa los importes del pago combinado." };
+    return {
+      success: false,
+      message: "Ingresa los importes del pago combinado.",
+    };
 
   const payments: Payment[] = [];
   for (const [method, contribution] of Object.entries(amounts)) {
@@ -42,7 +45,7 @@ export function buildPayments(
     if (method === "cash") {
       const received =
         input.method === "combine"
-          ? (input.cashReceived ?? contribution)
+          ? input.cashReceived ?? contribution
           : input.cashReceived;
       if (!canCollectCash || received === undefined || received < contribution)
         return {

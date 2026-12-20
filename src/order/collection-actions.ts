@@ -64,8 +64,7 @@ export async function loadCollectibleOrder(
 ): Promise<successResponse<CollectibleOrderView> | ErrorResponse> {
   const auth = await requirePermission("payments", "create");
   if (!auth.success) return auth;
-  if (!z.string().uuid().safeParse(orderId).success)
-    return notCollectible();
+  if (!z.string().uuid().safeParse(orderId).success) return notCollectible();
   const order = await findCollectibleOrder(auth.data.companyId, orderId);
   return order ? { success: true, data: order } : notCollectible();
 }
@@ -142,7 +141,11 @@ export async function verifyOrderCollection(
   if (!parsed.success) return notCollectible();
   const { orderId, collectionId } = parsed.data;
 
-  const found = await findCollectionResult(user.companyId, orderId, collectionId);
+  const found = await findCollectionResult(
+    user.companyId,
+    orderId,
+    collectionId,
+  );
   // Un pedido de otra empresa responde como inexistente.
   if (!found) return notCollectible();
   if (found.result) {

@@ -101,11 +101,7 @@ export function decideCollection(facts: CollectionFacts): CollectionDecision {
     );
 
   // 6. Importe.
-  if (
-    amount.lt(0) ||
-    amount.gt(balance) ||
-    (emit && balance.gt(0))
-  )
+  if (amount.lt(0) || amount.gt(balance) || (emit && balance.gt(0)))
     return collectionFailure(
       "invalid_amount",
       COLLECTION_MESSAGES.invalid_amount({ balance: balance.toNumber() }),
