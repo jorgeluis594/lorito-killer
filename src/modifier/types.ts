@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+/** Lo que elige el cliente para una línea: un modificador, una opción y cuántas veces. */
 export type ModifierSelectionInput = Readonly<{
   modifierId: string;
   optionId?: string;
@@ -16,6 +17,7 @@ export type ModifierOptionView = Readonly<{
   externalRef: string | null;
 }>;
 
+/** Modificador asignado a un producto, con sus opciones, para vender. */
 export type SaleModifier = Readonly<{
   id: string;
   productId: string;
@@ -28,8 +30,10 @@ export type SaleModifier = Readonly<{
   options: ReadonlyArray<ModifierOptionView>;
 }>;
 
+/** Modificador gestionado por la integración (`externalRef` no nulo). */
 export type ManagedModifier = Omit<SaleModifier, "productId" | "externalRef"> &
   Readonly<{ externalRef: string; productIds: string[] }>;
 
+/** Fila del catálogo de Configuración. */
 export type CatalogModifier = Omit<SaleModifier, "productId"> &
   Readonly<{ productCount: number; updatedAt: Date }>;

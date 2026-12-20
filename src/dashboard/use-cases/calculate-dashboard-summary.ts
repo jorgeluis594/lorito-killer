@@ -3,7 +3,7 @@ import type { DashboardKpis } from "@/dashboard/types";
 
 export type DashboardOrderFact = {
   status: "COMPLETED" | "PENDING" | "CANCELLED";
-  paymentStatus: "PENDING" | "PAID";
+  paymentStatus: "PENDING" | "PARTIAL" | "PAID";
   total: number;
   discountAmount?: number;
 };

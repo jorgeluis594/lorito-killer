@@ -9,6 +9,21 @@ export type Discountable = {
   total: number;
 };
 
+export type PriceSource = "catalog" | "provided";
+
+/** Copia de lo elegido en la línea al momento de la venta. */
+export type OrderItemModifierSnapshot = Readonly<{
+  modifierId: string | null;
+  optionId: string | null;
+  modifierName: string;
+  optionName: string | null;
+  quantity: number;
+  cost: number;
+  modifierExternalRef: string | null;
+  optionExternalRef: string | null;
+  sortOrder: number;
+}>;
+
 export type OrderItem = {
   id: string;
   productId: string;
@@ -18,6 +33,17 @@ export type OrderItem = {
   productPrice: number;
   quantity: number;
   notes?: string | null;
+  // Campos de modificadores e integración: opcionales para no obligar a los
+  // sitios que arman líneas a mano; la lectura del repositorio los llena siempre
+  // (`modifiersKey` "", `priceSource` "catalog", `modifiers` []).
+  /** Precio de catálogo antes de modificadores; null en líneas `provided`. */
+  basePrice?: number | null;
+  priceSource?: PriceSource;
+  modifiersKey?: string;
+  modifiers?: OrderItemModifierSnapshot[];
+  /** Texto libre del cliente de la integración; va al comprobante. */
+  description?: string | null;
+  externalRef?: string | null;
   unitType: typeof KG_UNIT_TYPE | typeof UNIT_UNIT_TYPE;
   netTotal: number;
   total: number;
@@ -46,7 +72,7 @@ export type PercentDiscount = {
 export type Discount = AmountDiscount | PercentDiscount;
 
 export type Status = "pending" | "completed" | "cancelled";
-export type PaymentStatus = "pending" | "paid";
+export type PaymentStatus = "pending" | "partial" | "paid";
 
 export type Order = {
   id?: string;
@@ -63,6 +89,12 @@ export type Order = {
   cancellationReason?: string;
   status: Status;
   paymentStatus?: PaymentStatus;
+  externalRef?: string | null;
+  clientRevision?: number | null;
+  revisedAt?: Date | null;
+  paidAt?: Date | null;
+  /** `payments` lleva solo los vigentes (§5.18); los anulados van aquí. */
+  voidedPayments?: Payment[];
   orderType?: "RETAIL" | "DINE_IN" | "TAKE_AWAY" | "DELIVERY";
   payments: Payment[];
   discount?: Discount;
@@ -89,6 +121,14 @@ export type PaymentGeneralData = {
   cashShiftId: string;
   amount: number;
   method: PaymentMethod;
+  collectionId?: string | null;
+  balanceAfter?: number | null;
+  collectedById?: string | null;
+  collectedByName?: string | null;
+  voidedAt?: Date | null;
+  voidedById?: string | null;
+  voidedByName?: string | null;
+  voidReason?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 };
@@ -118,18 +158,3 @@ export type Payment =
   | DebitCardPayment
   | WalletPayment
   | CashPayment;
-
-// Provisional de T1: lo define T0 (§6.2 del diseño técnico); al integrar T0 se conserva su versión.
-export type PriceSource = "catalog" | "provided";
-
-export type OrderItemModifierSnapshot = Readonly<{
-  modifierId: string | null;
-  optionId: string | null;
-  modifierName: string;
-  optionName: string | null;
-  quantity: number;
-  cost: number;
-  modifierExternalRef: string | null;
-  optionExternalRef: string | null;
-  sortOrder: number;
-}>;
