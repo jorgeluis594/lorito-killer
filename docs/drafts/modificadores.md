@@ -11,8 +11,12 @@ externo. **El ERP no sabe nada de ella**: para el ERP es un cliente de API más,
 token de servicio. Todo lo que este documento define (modelo, rutas, mensajes, UI) es genérico y lo
 podría usar cualquier otra integración. Por eso se usan modificadores y no un tipo de pedido propio.
 
-Un pedido creado por un cliente externo es una venta normal; los abonos, los pagos parciales y los
-comprobantes son lógica del ERP.
+Un pedido creado por un cliente externo es una venta normal y **sigue el flujo que el ERP ya tiene**:
+el cajero lo cobra en la caja abierta del día, desde el ERP, y el comprobante se emite con el flujo
+normal. Lo que el cliente de API escribe se reduce a tres cosas: sincronizar modificadores, crear el
+pedido con sus líneas y opciones, y reemplazar las líneas cuando hay una revisión nueva. Los pagos no
+entran por la API: el cliente solo los lee, por sus propios medios de solo lectura (en el caso de la
+app de confección, vistas `conf.v_*`).
 
 Fuentes leídas: `docs/product-mvp-restaurante.md`, `docs/tech-validation-restaurante.md`,
 `prisma/schema.prisma`, el código citado en cada sección y los documentos del lado de la app de
@@ -28,7 +32,9 @@ confección (`frontera-erp.md`, `precios-y-tallas.md`, `contrato-y-versionado.md
 | Identidad de la línea | `productId` + `modifiersKey` (huella de las opciones elegidas) | El mismo producto con otras opciones es otra línea |
 | Origen de una fila | `managedByClientId` (cliente de API que la gestiona) + `externalRef` | El ERP no conoce a ningún cliente; solo sabe quién gestiona la fila |
 | Edición de lo gestionado | **Bloquear en el servidor** a los usuarios; solo la edita su cliente de API | Evita sobrescrituras silenciosas |
-| Rutas | API genérica `/api/integrations/v1`, idempotente por `referenciaExterna` | Un reintento nunca duplica |
+| Rutas | API genérica `/api/integrations/v1` con tres escrituras, idempotentes por `referenciaExterna` | Un reintento nunca duplica |
+| Cobro y comprobante | Flujo normal del ERP, no la API | Un pedido de API debe cobrarse y facturarse igual que uno del POS; el código de hoy no lo permite todavía (§7.4) |
+| Unidad de la opción | Sin unidad: `quantity` entera, sin `unitType` | Las opciones no se pesan ni descuentan stock (§4) |
 
 ## 2. Por producto o grupos reutilizables
 
@@ -62,7 +68,7 @@ model ApiClient {
   name        String                                 // se muestra en la UI: «Gestionado por <name>»
   tokenPrefix String
   tokenHash   String             @unique             // el token no se guarda, solo su hash
-  scopes      String[]                               // modifiers:write, orders:write, payments:write, documents:write
+  scopes      String[]                               // modifiers:write, orders:write
   companies   ApiClientCompany[]
   active      Boolean            @default(true)
   createdAt   DateTime           @default(now())
@@ -170,9 +176,8 @@ model OrderItemModifier {
 | `Product` | `modifierGroups ProductModifierGroup[]` | — |
 | `OrderItem` | `modifiersKey String @default("")`, `basePrice Decimal?`, `priceSource PriceSource @default(CATALOG)`, `description String?`, `managedByClientId String?`, `externalRef String?`, `modifiers OrderItemModifier[]` | `@@unique([orderId, externalRef])` |
 | `Order` | `managedByClientId String?`, `externalRef String?`, `clientRevisionRef String?`, `clientRevision Int?` | `@@unique([companyId, managedByClientId, externalRef])` |
-| `Payment` | `managedByClientId String?`, `externalRef String?` | `@@unique([orderId, externalRef])` |
 
-Donde la tabla no tiene `companyId` (`OrderItem`, `Payment`) la unicidad es dentro de su pedido, que a
+Donde la tabla no tiene `companyId` (`OrderItem`) la unicidad es dentro de su pedido, que a
 su vez es único por (`companyId`, cliente, `externalRef`); el resultado es el mismo alcance.
 
 | Decisión | Razón |
@@ -210,6 +215,20 @@ patrón. Corregirlo para el producto queda fuera de este contrato.
 (`src/order/rounds/db_repository.ts`, `netTotal = productPrice × cantidad restante`) y
 `recalculate-order-totals.ts` ya multiplican ese campo; con él final, ninguno cambia. Alternativa
 rechazada: `productPrice` base y total de ajustes aparte, que obliga a tocar cada cálculo.
+
+### Unidad y otras convenciones del producto
+
+| Convención del producto | Aplicación a modificadores | Razón |
+| --- | --- | --- |
+| `Product.unitType` (`UNIT` / `KG`); `OrderItem.unitType` se deriva del producto (`UNIT_TYPE_MAPPER`) | **La opción no tiene unidad.** Su `quantity` es un entero (veces que se elige) y `priceAdjustment` es el importe por vez | Las opciones no se pesan, no descuentan stock y no se venden sueltas; una opción por peso («queso, 50 g») se modela como una porción fija o como un producto |
+| La unidad de la línea es la del producto | La API valida `cantidad` contra el producto: entera si es `UNIT`, decimal si es `KG` | Hoy `OrderItem.quantity` es decimal y la unidad sale del producto; los ejemplos de este documento usan productos por unidad |
+| Unidad del comprobante electrónico (`NIU` en `document-lines.ts`) | Las opciones no generan línea tributaria propia, así que no necesitan unidad de medida SUNAT | Un ítem aparte descuadraría el comprobante (§8) |
+| `companyId` en toda fila, `hidden` y baja lógica | `companyId` y `active` en grupo y opción (no `hidden`, que es del listado de productos del POS) | Se desactiva, no se borra |
+| Importes decimales (`Decimal`, con `Decimal(10, 2)` donde ya hay precedente, como `Delivery.fee`) | `priceAdjustment` y copia con `Decimal(10, 2)` | Dos decimales, como el resto del dinero |
+| `ProductType` (`SINGLE_PRODUCT`, `PACKAGE_PRODUCT`, `SERVICE_PRODUCT`, `DISH`) | Los grupos se pueden asignar a cualquier tipo; `DISH` sigue sin fusionar líneas | El restaurante usa `DISH`; un servicio no descuenta stock |
+
+Si más adelante hace falta una opción con unidad propia (por ejemplo, una opción que consuma stock),
+se evalúa como un producto agregado a la línea, no como una unidad en `ModifierOption`.
 
 ## 5. Identidad de la línea
 
@@ -275,9 +294,7 @@ inicial; los fija el ERP. Los importes viajan como texto decimal con dos decimal
 | Permiso | Habilita |
 | --- | --- |
 | `modifiers:write` | Sincronizar modificadores (7.1) |
-| `orders:write` | Crear pedido y actualizar sus líneas (7.2, 7.3); `PROVIDED` |
-| `payments:write` | Registrar pagos (7.4) |
-| `documents:write` | Emitir comprobantes (7.4) |
+| `orders:write` | Crear pedido y reemplazar sus líneas (7.2, 7.3); `PROVIDED` |
 
 Reglas comunes:
 
@@ -287,6 +304,8 @@ Reglas comunes:
 | Solo se crean, leen y actualizan filas con el `managedByClientId` del propio token | Un cliente no toca lo de otro ni lo creado en el ERP |
 | El producto se referencia por `id` o por `sku`; el SKU no es único en el esquema, así que un SKU repetido responde `422 SKU_AMBIGUO` | No se adivina entre productos |
 | Un producto oculto del POS (`hidden`) se puede referenciar | `hidden` solo afecta al listado del POS |
+| `cantidad` respeta la unidad del producto: entera si es `UNIT`, decimal si es `KG`; si no, `422 CANTIDAD_INVALIDA` | La unidad sale del producto, como hoy |
+| La API solo escribe: modificadores, pedido y líneas. No hay rutas de pago ni de comprobante (§7.4) | El cobro y la facturación son del ERP |
 
 Ejemplos: usan como cliente concreto una app de confección de prendas, cuyos importes los calcula ella.
 
@@ -303,7 +322,7 @@ Formato de error común:
 | 403 | Empresa fuera de las permitidas o permiso faltante | `EMPRESA_NO_PERMITIDA`, `PERMISO_INSUFICIENTE` |
 | 404 | Pedido, cliente, vendedor o producto inexistente en esa empresa | `NO_ENCONTRADO` |
 | 409 | Conflicto de estado | `REVISION_OBSOLETA`, `PEDIDO_CON_COMPROBANTE` |
-| 422 | Regla de negocio incumplida | `OPCION_DESCONOCIDA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `SKU_AMBIGUO` |
+| 422 | Regla de negocio incumplida | `OPCION_DESCONOCIDA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `SKU_AMBIGUO`, `CANTIDAD_INVALIDA` |
 | 5xx | Fallo del ERP; el resultado es dudoso | `ERROR_INTERNO` |
 
 Un 5xx o un corte de red deja el resultado como dudoso: el cliente repite con la **misma**
@@ -449,7 +468,7 @@ Respuesta `201` (se muestra una línea; las otras tienen el mismo formato):
 | Si alguna `opcionReferencia` no existe para ese cliente: `422 OPCION_DESCONOCIDA` con todas las faltantes; no se crea nada | El pedido nunca referencia una opción inexistente; el cliente sincroniza primero y reintenta |
 | `total` distinto de Σ(`cantidad` × `precioUnitario`): `422 TOTAL_NO_COINCIDE` | Detecta un cálculo roto del cliente sin recalcularlo |
 | Una sola transacción: pedido, líneas y copias de modificadores | Nunca queda un pedido a medias |
-| Sin caja asociada (`cashShiftId` nulo, que el esquema ya permite) | Un cliente de API no opera una caja; ver pregunta 5 por el pago |
+| El pedido nace sin caja, sin pagos, sin comprobante y sin movimientos de stock (`cashShiftId` nulo, que el esquema ya permite) | Todo eso lo produce el cobro en caja, con el flujo del ERP (§7.4) |
 | Cliente y vendedor deben ser de la misma empresa: si no, `404` | Aislamiento por empresa |
 
 ### 7.3 Actualizar las líneas de un pedido (nueva revisión)
@@ -484,21 +503,50 @@ Respuesta `200`: el pedido completo con el formato de 7.2 más `"revisionAplicad
 | Las líneas se emparejan por su `referenciaExterna`: se actualizan las que existen, se crean las nuevas y se eliminan las ausentes | El cuerpo es el estado completo de la revisión |
 | Misma `revisionReferencia` y `revisionNumero` que la aplicada: `200` con el estado actual | Idempotencia por referencia de revisión |
 | `revisionNumero` menor al aplicado: `409 REVISION_OBSOLETA` | Una petición vieja no debe pisar una revisión más nueva si llega tarde |
-| Pedido con comprobante emitido: `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas; se resuelve con el flujo de anulación del ERP (pregunta 6) |
+| Pedido con comprobante emitido: `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas; se resuelve con el flujo de anulación del ERP (pregunta 5) |
 | Misma transacción, con el pedido bloqueado, que recalcula `Order.total` con `recalculateOrderTotals` y verifica que cuadre con el `total` enviado (`422 TOTAL_NO_COINCIDE` si no) | Es el único punto que recalcula totales |
 | Solo pedidos creados por el mismo cliente de API; cualquier otro: `404` | Un cliente no toca lo creado por otro ni por el ERP |
-| Tras la actualización se recalcula `paymentStatus` según lo pagado | Si el total baja de lo pagado queda saldo a favor (pregunta 7) |
+| Con abonos ya cobrados la revisión se acepta y el saldo pasa a ser el nuevo total menos lo pagado; el cliente lee el estado de pago por sus vistas | El cobro es del ERP; si el total baja de lo pagado, el sobrante lo resuelve el flujo del ERP (pregunta 6) |
 
-### 7.4 Registrar pago y emitir comprobante (sin diseñarlos a fondo)
+### 7.4 Cobro y comprobante: flujo normal del ERP, no la API
 
-Dos rutas más del mismo estilo, por `referenciaExterna`, sobre un pedido existente del mismo cliente:
+La API **no** registra pagos ni emite comprobantes, y no hay rutas para eso. El cajero cobra el pedido en
+la caja abierta del día desde el ERP (adelanto, abonos y saldo como pagos parciales) y el comprobante se
+emite con el flujo normal. El cliente de API solo lee los pagos y el estado de pago por sus medios de
+solo lectura. Razón: un pedido creado por API debe poder cobrarse y facturarse **exactamente** como uno
+creado en el POS, con un solo flujo que mantener.
 
-| Operación | Ruta propuesta | Permiso | Idempotencia | Punto por resolver |
-| --- | --- | --- | --- | --- |
-| Registrar pago | `POST /api/integrations/v1/orders/{referenciaExterna}/payments` | `payments:write` | `Payment.externalRef` único por pedido | `Payment.cashShiftId` es obligatorio y un cliente de API no opera caja (pregunta 5) |
-| Emitir comprobante | `POST /api/integrations/v1/orders/{referenciaExterna}/documents` | `documents:write` | Una emisión vigente por pedido | Reutiliza la construcción del documento de `src/order/actions.ts`; hoy nada impide dos documentos por pedido |
+Lo que el pedido de API tiene al nacer: `status = PENDING`, `paymentStatus = PENDING`, sin `cashShiftId`,
+sin pagos, sin documentos, sin `TableSession` y sin movimientos de stock.
 
-Ambas leen las líneas y modificadores ya guardados; no los reciben de nuevo.
+#### Verificado en el código: lo que impide cobrarlo y facturarlo hoy
+
+| # | Hallazgo | Dónde | Efecto en un pedido creado por API |
+| --- | --- | --- | --- |
+| 1 | Cobrar un pedido **ya creado** solo existe como `payTable`, que exige una `TableSession` (mesa, para llevar o delivery). El POS retail crea y cobra en un solo paso | `src/table/payment-repository.ts`, `create` en `src/order/actions.ts` | **No se puede cobrar**: no tiene sesión y ninguna pantalla lo lista |
+| 2 | El cobro es único y por el total: `validatePayments` exige que la suma sea igual al total, `payTable` rechaza si ya hay pagos o documentos («Esta cuenta ya no admite pagos») y la pantalla cobra «siempre la cuenta completa» | `src/order/use-cases/split-payments.ts`, `src/table/payment-repository.ts`, `docs/cobro-de-mesas.md` | **No existen adelanto, abonos ni saldo**: el flujo de hoy no cobra en partes |
+| 3 | `OrderPaymentStatus` solo tiene `PENDING` y `PAID` | `prisma/schema.prisma` | No hay estado «parcial» |
+| 4 | El comprobante se crea en la misma transacción que el pago y, si falla, el pago no se registra. No hay emisión sobre un pedido ya cobrado | `src/table/payment-repository.ts`, `buildAndPersistDocument` | Un abono no puede emitir comprobante; se emite con el pago que salda |
+| 5 | Los totales del turno de caja solo suman pagos de pedidos `PAID` y no cancelados (`validOrderIds`) | `src/cash-shift/db_repository.ts` (`prismaCashShiftToCashShift`, `sumPaymentsAmount`) | Un abono sobre un pedido pendiente **no entra al cierre de caja** aunque el dinero esté en la caja |
+| 6 | Una venta cuenta cuando está `PAID` (o `COMPLETED`) y su fecha es la del cobro | `src/order/use-cases/sales-order-status-filter.ts`, `src/dashboard/db_repository.ts` | Un pedido con abonos no aparece en ventas ni en el dashboard hasta saldarse |
+| 7 | `payTable` sobrescribe `sellerId` con el cajero y `customerId` con el del comprobante | `src/table/payment-repository.ts` | Se pierde el vendedor y el cliente que envió el cliente de API, salvo que el cobro los prellene |
+| 8 | `payTable` descuenta stock al cobrar; solo los productos `SINGLE_PRODUCT` y `PACKAGE_PRODUCT` son «stockeables» | `generate-order-stock-transfer.ts`, `isStockableProduct` | El producto vendido por la API debe ser de tipo servicio; si fuera un producto simple con stock, el cobro podría fallar con «Stock insuficiente» |
+| 9 | Ninguna pantalla lista pedidos pendientes sin sesión: Mesas, Para llevar y Delivery listan sesiones, y `sales_reports` lista pagados y cancelados | `src/table/db_repository.ts`, `src/order/use-cases/sales-order-status-filter.ts` | El cajero no tiene dónde encontrar el pedido para cobrarlo |
+| 10 | `Order.cashShiftId` es una sola caja; `Payment.cashShiftId` es por pago. `payTable` toma la caja abierta de la empresa (`sharedCashShift`) | `prisma/schema.prisma`, `src/table/payment-repository.ts` | Con abonos en días distintos, las cajas de cada pago no coinciden con la del pedido |
+
+Que el pedido nazca sin caja **no** es un impedimento: `Order.cashShiftId` es opcional y el cobro la asigna.
+
+#### Lo que hay que construir en el ERP (no en la API)
+
+| Pieza | Qué hace |
+| --- | --- |
+| Cobro de un pedido existente sin sesión | Generaliza `payTable`: bloqueo de fila, total esperado, caja abierta, mismos medios de pago (efectivo, tarjeta, billetera, combinado) |
+| Pagos parciales | Un pago de monto positivo y no mayor al saldo; saldo = total − Σ pagos; `validatePayments` deja de exigir la igualdad con el total en este flujo |
+| Estado de pago parcial | Un valor nuevo (`PARTIAL`) en `OrderPaymentStatus`, o derivarlo de «pendiente con pagos». Recomiendo el valor nuevo; hay que revisar todo lo que compara `paymentStatus` (los archivos de la lista de riesgos) |
+| Comprobante | Se emite con el pago que lleva el saldo a cero, en la misma transacción, como hoy; boleta o factura y cliente se eligen ahí |
+| Caja y reportes | El cierre de caja suma los pagos de pedidos con abonos; las ventas siguen contándose al saldarse (pregunta 13) |
+| Pantalla de pedidos por cobrar | Lista pedidos pendientes o parciales sin sesión, con su saldo; el cajero elige uno y cobra |
+| Prellenado | El cobro conserva vendedor y cliente del pedido y solo los cambia si el cajero lo decide |
 
 ## 8. Cómo se ven en el comprobante y en la UI del ERP
 
@@ -548,7 +596,8 @@ deja una sobrescritura silenciosa en la siguiente sincronización; bloquear cues
 
 - Una migración Prisma aditiva: 6 tablas nuevas (`ApiClient`, `ApiClientCompany`, `ModifierGroup`,
   `ModifierOption`, `ProductModifierGroup`, `OrderItemModifier`), un enum `PriceSource` y columnas
-  nuevas en `OrderItem`, `Order` y `Payment`.
+  nuevas en `OrderItem` y `Order`. El estado de pago parcial (§7.4) añade un valor al enum
+  `OrderPaymentStatus`.
 - Sin reescritura de datos ni bloqueos largos: todas las columnas son nulas o con valor por defecto.
 - Se informa en el PR, porque `npm run build` aplica migraciones (`AGENTS.md`).
 - Quien lea `public` por vistas (por ejemplo la app de confección, con `conf.v_*`) no se ve afectado
@@ -571,7 +620,12 @@ Lo de §5, más:
   `modifiersKey`) y un módulo de clientes de API (autenticación por token, permisos y empresas).
 - Rutas nuevas bajo `src/app/api/integrations/v1/`, cuyos casos de uso comparten validación con las
   acciones de sesión.
-- Alta de clientes de API y emisión de su token (pregunta 10).
+- Alta de clientes de API y emisión de su token (pregunta 9).
+- Cobro de pedidos sin sesión, pagos parciales y pantalla de pedidos por cobrar (§7.4), con cambios en
+  `src/table/payment-repository.ts`, `src/order/use-cases/split-payments.ts`,
+  `src/cash-shift/db_repository.ts` y todo lo que compara `paymentStatus` (`src/order/db_repository.ts`,
+  `src/order/rounds/db_repository.ts`, `src/table/db_repository.ts`, `src/delivery/db_repository.ts`,
+  `src/dashboard/db_repository.ts`, `src/document/db_repository.ts`, `src/order/use-cases/sales-order-status-filter.ts`).
 - `src/document/document-lines.ts`, `src/printing/receipt-builder.ts` y
   `src/document/factpro/gateway.ts` (§8).
 - `src/order/actions.ts` (`create`): validar y calcular precio de opciones en servidor para `CATALOG`.
@@ -596,6 +650,13 @@ Dinero y autorización primero, en `src/modifier/__TEST__/` y `src/order/__TEST_
 - dos clientes pueden usar la misma `referenciaExterna` sin chocar
 - crear dos veces el mismo pedido devuelve el original; revisión vieja responde 409
 - una actualización de líneas con total que no cuadra no cambia nada
+- rechaza una cantidad decimal en un producto por unidad y acepta decimales en uno por peso
+- un pedido creado por la API se cobra en caja y emite comprobante igual que uno del POS
+- un abono deja el pedido en pago parcial y no emite comprobante
+- el pago que salda emite el comprobante en la misma transacción
+- un abono entra en el cierre de caja del turno en que se cobró
+- no permite cobrar más que el saldo ni cobrar dos veces el mismo saldo
+- el cobro conserva el vendedor y el cliente del pedido
 - un grupo gestionado por un cliente no se edita desde acciones de sesión
 
 ### Riesgos
@@ -609,7 +670,9 @@ Dinero y autorización primero, en `src/modifier/__TEST__/` y `src/order/__TEST_
 | Sobrescritura por edición manual | Bloqueo en servidor (§8) |
 | Un pedido llega antes que su modificador | `422 OPCION_DESCONOCIDA`; el cliente sincroniza primero |
 | Límite de longitud de la descripción en FactPro | Verificar con el proveedor antes de cerrar el formato de §8 |
-| Pagos de un cliente de API sin caja | Pregunta 5; hasta resolverla no se implementa 7.4 |
+| El flujo de cobro de hoy no cobra en partes ni sin sesión | Es trabajo del ERP y hay que hacerlo antes de que un cliente de API venda de verdad (§7.4); sin él, los pedidos de API no se pueden cobrar |
+| El abono no entra en el cierre de caja ni en reportes mientras el pedido no esté `PAID` | Cambio explícito en caja y reportes (§7.4, pregunta 13) |
+| Pedidos de API pendientes durante semanas contaminan listados de pendientes | Pantalla propia de pedidos por cobrar; no reutilizar la sesión de Para llevar |
 | Un token filtrado escribe en las empresas del cliente | Token con hash, empresas y permisos acotados, desactivación inmediata del cliente |
 | `Order.companyId` es nulo en datos antiguos | Las rutas nuevas la exigen y filtran por ella; no se corrigen los datos antiguos aquí |
 
@@ -624,23 +687,32 @@ Dinero y autorización primero, en `src/modifier/__TEST__/` y `src/order/__TEST_
 3. **Descripción de la línea.** Una línea puede llevar un texto libre congelado (`description`, mi
    propuesta) para datos que no son opciones, como el tipo de prenda. ¿Se acepta, o esos datos deben ir
    como opciones de otro grupo? Sin una de las dos, el comprobante muestra solo el nombre del producto.
-4. **Cancelar o anular un pedido gestionado por un cliente.** ¿Un usuario del ERP puede cancelarlo con
-   el flujo normal, o solo lo cancela su cliente de API? Y cuando se desactiva un cliente de API, ¿lo que
-   gestiona queda bloqueado para siempre o el administrador puede «tomar control» (quitar
-   `managedByClientId`)?
-5. **Caja de los pagos de un cliente de API.** `Payment.cashShiftId` es obligatorio y un cliente de
-   API no opera caja. ¿Los pagos entran en la caja abierta de un usuario que el cliente indica, en una
-   caja administrativa de la empresa, o se hace opcional el campo (afecta cierres de caja y reportes)?
-   *Sigue esperando al founder.*
-6. **Pedido con comprobante emitido.** Si el cliente envía una revisión después de emitir el
-   comprobante, ¿se rechaza (mi propuesta), se anula y reemite, o se emite una nota? Y si una revisión
-   quita una línea, ¿se borra del ERP (propuesto; el historial vive en el cliente) o se conserva marcada?
-7. **Total menor a lo pagado.** ¿El ERP muestra el saldo a favor, o basta con que el cliente lo calcule?
-8. **Alcance del restaurante.** ¿Este trabajo entrega también el selector de modificadores del
+4. **Cancelar un pedido gestionado por un cliente.** ¿Un usuario del ERP puede cancelarlo con el flujo
+   normal, o solo lo cancela su cliente de API? Y cuando se desactiva un cliente de API, ¿lo que gestiona
+   queda bloqueado para siempre o el administrador puede «tomar control» (quitar `managedByClientId`)?
+5. **Revisión sobre un pedido con abonos.** Si el cliente envía una revisión cuando ya hay abonos, ¿se
+   acepta (propuesto) y cambia el saldo? Si ya hay comprobante, ¿se rechaza (propuesto), se anula y
+   reemite, o se emite una nota? Y si una revisión quita una línea, ¿se borra del ERP (propuesto; el
+   historial vive en el cliente) o se conserva marcada?
+6. **Total menor a lo pagado.** Si una revisión deja el total por debajo de lo ya cobrado, ¿cómo lo
+   resuelve el cajero: devolución, saldo a favor o nota?
+7. **Alcance del restaurante.** ¿Este trabajo entrega también el selector de modificadores del
    restaurante (POS, mesas, comandas) o solo el modelo y la API, dejando esa UI para después? El modelo
    es el mismo; cambia cuánta UI entra primero. *Sigue esperando al founder.*
-9. **Texto en el comprobante electrónico.** ¿Se acepta que las opciones vayan dentro de la descripción
+8. **Texto en el comprobante electrónico.** ¿Se acepta que las opciones vayan dentro de la descripción
    del ítem (sin ítems propios)? Hay que confirmar el límite de longitud de FactPro.
-10. **Alta de clientes de API.** ¿Quién crea un cliente y su token: una pantalla de administración del
-    ERP, o un procedimiento interno de Kogoz? ¿Un cliente puede pertenecer a varias empresas (mi
-    propuesta) o se crea uno por empresa?
+9. **Alta de clientes de API.** ¿Quién crea un cliente y su token: una pantalla de administración del
+   ERP, o un procedimiento interno de Kogoz? ¿Un cliente puede pertenecer a varias empresas (mi
+   propuesta) o se crea uno por empresa?
+10. **Cobro en partes: ¿se construye?** El founder indicó cobrar con el flujo existente, pero hoy ese
+    flujo no cobra en partes ni sin sesión (§7.4, hallazgos 1 a 3). ¿Se acepta construir el cobro
+    parcial de pedidos sin sesión como parte de este trabajo (propuesto), o se hace antes como tarea
+    propia? Sin él, un pedido creado por la API no se puede cobrar.
+11. **Dónde cobra el cajero.** ¿Una pantalla nueva de «Pedidos por cobrar» (propuesto) o reutilizar la
+    sección Para llevar de Mesas? Los pedidos de API pueden quedar pendientes semanas y Para llevar es
+    para pedidos del día.
+12. **Cuándo se emite el comprobante.** ¿Con el pago que salda el pedido (propuesto, como hoy) o con el
+    primer abono? ¿El abono entrega algún recibo?
+13. **Abonos en caja y en ventas.** El abono es dinero que entra a la caja ese día (propuesto: sumarlo
+    al cierre de caja por fecha de pago), pero la venta se cuenta al saldarse. ¿Se acepta esa
+    separación entre «cobrado en el turno» y «venta pagada»?
