@@ -22,10 +22,19 @@ import {
   mapPrismaPaymentToPayment,
   transformOrdersData,
 } from "@/order/db_repository";
-import PaymentMethod = $Enums.PaymentMethod;
 import { User } from "@/user/types";
 import { plus } from "@/lib/utils";
 import { log } from "@/lib/log";
+import {
+  currentPaymentWhere,
+  isCurrentPayment,
+} from "@/order/current-payments";
+import {
+  calculateShiftTotals,
+  type PriorPayment,
+  type ShiftOrder,
+  type ShiftPayment,
+} from "@/cash-shift/use-cases/build-shift-report";
 
 // improve this
 export const userExists = async (userId: string) => {
@@ -202,22 +211,44 @@ export const prismaCashShiftToCashShift = async <T extends CashShift>(
     throw new Error("User not found");
   }
 
-  const validOrderIds = new Set(
-    prismaCashShift.orders
-      .filter(
-        (order) =>
-          order.paymentStatus === "PAID" && order.status !== "CANCELLED",
-      )
-      .map((order) => order.id),
-  );
+  // Pagos de esta caja cuyo pedido es de otra caja (abonos y saldos de pedidos
+  // por cobrar): una sola lectura por id y solo si los hay.
+  const shiftOrderIds = new Set(prismaCashShift.orders.map((o) => o.id));
+  const foreignIds = [
+    ...new Set(
+      prismaCashShift.payments
+        .map((payment) => payment.orderId)
+        .filter((orderId) => !shiftOrderIds.has(orderId)),
+    ),
+  ];
+  const foreignOrders =
+    foreignIds.length === 0
+      ? []
+      : await prisma().order.findMany({
+          where: {
+            id: { in: foreignIds },
+            // Nunca entre empresas: sin empresa (turnos antiguos) el alcance
+            // son los pedidos con pagos en esta misma caja.
+            payments: { some: { cashShiftId: prismaCashShift.id } },
+            ...(prismaCashShift.companyId
+              ? { companyId: prismaCashShift.companyId }
+              : {}),
+          },
+          select: { id: true, externalRef: true, status: true },
+        });
 
-  const totalSales = prismaCashShift.orders.reduce(
-    (total, order) =>
-      validOrderIds.has(order.id!)
-        ? plus(total)(order.total.toNumber())
-        : total,
-    0,
-  );
+  const totals = calculateShiftTotals({
+    initialAmount: prismaCashShift.initialAmount,
+    orders: prismaCashShift.orders.map(prismaOrderToShiftOrder),
+    otherOrders: foreignOrders.map((order) => ({
+      id: order.id,
+      externalRef: order.externalRef,
+      cancelled: order.status === "CANCELLED",
+      paid: false,
+      total: 0,
+    })),
+    payments: prismaCashShift.payments.map(prismaPaymentToShiftPayment),
+  });
 
   const expenses = prismaCashShift.expenses.map(
     (expense): Expense => ({
@@ -235,35 +266,14 @@ export const prismaCashShiftToCashShift = async <T extends CashShift>(
     companyId: prismaCashShift.companyId || "some_company_id",
     userName: user.name || "sin nombre",
     initialAmount: Number(prismaCashShift.initialAmount),
-    totalSales: sumPaymentsAmount(prismaCashShift.payments, validOrderIds),
-    amountInCashRegister: plus(prismaCashShift.initialAmount.toNumber())(
-      totalSales,
-    ),
+    ...totals,
     expenses,
-    totalCashSales: sumPaymentsAmount(
-      prismaCashShift.payments || [],
-      validOrderIds,
-      "CASH",
-    ),
-    totalDebitCardSales: sumPaymentsAmount(
-      prismaCashShift.payments || [],
-      validOrderIds,
-      "DEBIT_CARD",
-    ),
-    totalCreditCardSales: sumPaymentsAmount(
-      prismaCashShift.payments || [],
-      validOrderIds,
-      "CREDIT_CARD",
-    ),
-    totalWalletSales: sumPaymentsAmount(
-      prismaCashShift.payments || [],
-      validOrderIds,
-      "WALLET",
-    ),
     orders: (await transformOrdersData(prismaCashShift.orders || [])).sort(
       (a, b) => b.createdAt!.getTime() - a.createdAt!.getTime(),
     ),
-    payments: (prismaCashShift.payments || []).map(mapPrismaPaymentToPayment),
+    payments: (prismaCashShift.payments || [])
+      .filter(isCurrentPayment)
+      .map(mapPrismaPaymentToPayment),
   };
 
   log.info("cashshift_base_created", { baseCashShift });
@@ -303,20 +313,6 @@ const cashShiftToPrisma = (
   status: cashShiftStatusToPrisma(cashShift.status),
   closedAt: cashShift.status == "open" ? null : cashShift.closedAt,
 });
-
-function sumPaymentsAmount(
-  payments: Payment[],
-  completedOrderIds: Set<string>,
-  filter: PaymentMethod | null = null,
-): number {
-  return payments
-    .filter((payment) => {
-      if (!completedOrderIds.has(payment.orderId)) return false;
-
-      return !!filter ? payment.method === filter : true;
-    })
-    .reduce((acc, payment) => acc + Number(payment.amount), 0);
-}
 
 const cashShiftMapper: { open: "OPEN"; closed: "CLOSED" } = {
   open: "OPEN",
@@ -393,5 +389,127 @@ export const findOrderItems = async (
   return {
     success: true,
     data: OrderItemsMapped,
+  };
+};
+
+const prismaOrderToShiftOrder = (
+  order: Pick<Order, "id" | "externalRef" | "status" | "paymentStatus" | "total">,
+): ShiftOrder => ({
+  id: order.id,
+  externalRef: order.externalRef,
+  cancelled: order.status === "CANCELLED",
+  paid: order.paymentStatus === "PAID",
+  total: order.total,
+});
+
+const prismaPaymentToShiftPayment = (payment: Payment): ShiftPayment => ({
+  id: payment.id,
+  orderId: payment.orderId,
+  method: payment.method,
+  amount: payment.amount,
+  balanceAfter: payment.balanceAfter,
+  createdAt: payment.createdAt,
+  voidedAt: payment.voidedAt,
+  voidReason: payment.voidReason,
+});
+
+/**
+ * Pagos que cuentan en una caja (§5.11): vigentes, de un pedido no cancelado
+ * que es de la caja y está pagado, o que tiene `externalRef` (abonos y pagos
+ * que saldan pedidos por cobrar, de la caja que sea). Un pago que cumple las
+ * dos condiciones cuenta una vez.
+ */
+export const countedShiftPaymentWhere = (
+  shiftId: string,
+): Prisma.PaymentWhereInput => ({
+  cashShiftId: shiftId,
+  ...currentPaymentWhere,
+  order: {
+    status: { not: "CANCELLED" },
+    OR: [
+      { cashShiftId: shiftId, paymentStatus: "PAID" },
+      { externalRef: { not: null } },
+    ],
+  },
+});
+
+export type ShiftReportData = {
+  /** Pagos de la caja, vigentes y anulados, con el nombre de quien anuló. */
+  payments: ShiftPayment[];
+  /** Pedidos de otras cajas a los que pertenecen esos pagos. */
+  otherOrders: ShiftOrder[];
+  /** Pagos vigentes de las ventas de la caja con `externalRef`, de todas las cajas. */
+  priorPayments: PriorPayment[];
+  /** Cliente de cada pedido con pagos en la caja, también los de la propia caja. */
+  customerNames: Record<string, string>;
+};
+
+/** Lecturas que solo necesita la página del reporte de la caja (no cada render). */
+export const listShiftReportData = async (
+  shiftId: string,
+): Promise<ShiftReportData> => {
+  const [rows, priorRows] = await Promise.all([
+    prisma().payment.findMany({
+      where: { cashShiftId: shiftId },
+      select: {
+        id: true,
+        orderId: true,
+        method: true,
+        amount: true,
+        balanceAfter: true,
+        createdAt: true,
+        voidedAt: true,
+        voidReason: true,
+        voidedBy: { select: { name: true } },
+        order: {
+          select: {
+            id: true,
+            externalRef: true,
+            status: true,
+            paymentStatus: true,
+            total: true,
+            cashShiftId: true,
+            customer: { select: { legalName: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma().payment.findMany({
+      where: {
+        ...currentPaymentWhere,
+        order: { cashShiftId: shiftId, externalRef: { not: null } },
+      },
+      select: { orderId: true, cashShiftId: true, amount: true },
+    }),
+  ]);
+
+  const customerNames: Record<string, string> = {};
+  const otherOrders = new Map<string, ShiftOrder>();
+  for (const row of rows) {
+    if (row.order.customer?.legalName)
+      customerNames[row.order.id] = row.order.customer.legalName;
+    if (row.order.cashShiftId === shiftId) continue;
+    otherOrders.set(row.order.id, {
+      ...prismaOrderToShiftOrder(row.order),
+      customerName: row.order.customer?.legalName ?? null,
+    });
+  }
+
+  return {
+    payments: rows.map((row) => ({
+      id: row.id,
+      orderId: row.orderId,
+      method: row.method,
+      amount: row.amount,
+      balanceAfter: row.balanceAfter,
+      createdAt: row.createdAt,
+      voidedAt: row.voidedAt,
+      voidReason: row.voidReason,
+      voidedByName: row.voidedBy?.name ?? null,
+    })),
+    otherOrders: [...otherOrders.values()],
+    priorPayments: priorRows,
+    customerNames,
   };
 };
