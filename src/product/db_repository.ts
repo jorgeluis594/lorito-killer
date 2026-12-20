@@ -1,4 +1,5 @@
-import prisma from "@/lib/prisma";
+import prisma, { basePrisma } from "@/lib/prisma";
+import { setProductModifiers } from "@/modifier/db_repository";
 import {
   KG_UNIT_TYPE,
   PackageProduct,
@@ -95,6 +96,7 @@ const singleProductToPrisma = (
 
 const createSingleProduct = async (
   product: SingleProduct,
+  db: Prisma.TransactionClient = prisma(),
 ): Promise<response<SingleProduct>> => {
   let productId: string | undefined;
   let stage = "create_product";
@@ -102,7 +104,7 @@ const createSingleProduct = async (
   try {
     const { photos, categories, ...productData } = product;
 
-    const createdResponse = await prisma().product.create({
+    const createdResponse = await db.product.create({
       data: singleProductToPrisma(product),
     });
     productId = createdResponse.id;
@@ -111,7 +113,7 @@ const createSingleProduct = async (
       ? createdResponse.purchasePrice.toNumber()
       : 0;
 
-    const productCategories = await prisma().category.findMany({
+    const productCategories = await db.category.findMany({
       where: { id: { in: categories.map((c) => c.id!) } },
     });
 
@@ -251,23 +253,27 @@ const assertActiveKitchen = async (
 
 const createDishProduct = async (
   product: DishProduct,
+  tx?: Prisma.TransactionClient,
 ): Promise<response<DishProduct>> => {
   try {
-    const createdProduct = await prisma().$transaction(
-      async (db) => {
-        await assertActiveKitchen(db, product.companyId, product.kitchenId);
-        const created = await db.product.create({
-          data: dishProductToPrisma(product),
+    const run = async (db: Prisma.TransactionClient) => {
+      await assertActiveKitchen(db, product.companyId, product.kitchenId);
+      const created = await db.product.create({
+        data: dishProductToPrisma(product),
+      });
+      const categories = await db.category.findMany({
+        where: {
+          id: { in: product.categories.map((category) => category.id!) },
+        },
+      });
+      return { created, categories };
+    };
+    // Con `tx` participa de la transacción del llamador; sin ella abre la suya.
+    const createdProduct = tx
+      ? await run(tx)
+      : await prisma().$transaction(run, {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         });
-        const categories = await db.category.findMany({
-          where: {
-            id: { in: product.categories.map((category) => category.id!) },
-          },
-        });
-        return { created, categories };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
     return {
       success: true,
       data: {
@@ -294,6 +300,7 @@ const createDishProduct = async (
 
 const createServiceProduct = async (
   product: ProductService,
+  db: Prisma.TransactionClient = prisma(),
 ): Promise<response<ProductService>> => {
   let productId: string | undefined;
   let stage = "create_product";
@@ -301,13 +308,13 @@ const createServiceProduct = async (
   try {
     const { photos, categories, ...productData } = product;
 
-    const createdResponse = await prisma().product.create({
+    const createdResponse = await db.product.create({
       data: serviceProductToPrisma(product),
     });
     productId = createdResponse.id;
     stage = "load_categories";
 
-    const productCategories = await prisma().category.findMany({
+    const productCategories = await db.category.findMany({
       where: { id: { in: categories.map((c) => c.id!) } },
     });
 
@@ -347,6 +354,7 @@ const createServiceProduct = async (
 
 const createPackageProduct = async (
   product: PackageProduct,
+  db: Prisma.TransactionClient = prisma(),
 ): Promise<response<PackageProduct>> => {
   let productId: string | undefined;
   let stage = "create_product";
@@ -354,7 +362,7 @@ const createPackageProduct = async (
   try {
     const { photos, categories, ...productData } = product;
 
-    const createdResponse = await prisma().product.create({
+    const createdResponse = await db.product.create({
       data: packageProductToPrisma(product),
     });
     productId = createdResponse.id;
@@ -362,7 +370,7 @@ const createPackageProduct = async (
 
     const packageItems = await Promise.all(
       product.productItems.map((item) =>
-        prisma().packageItem.create({
+        db.packageItem.create({
           data: {
             id: item.id,
             parentProductId: createdResponse.id,
@@ -374,7 +382,7 @@ const createPackageProduct = async (
     );
 
     stage = "load_categories";
-    const productCategories = await prisma().category.findMany({
+    const productCategories = await db.category.findMany({
       where: { id: { in: categories.map((c) => c.id!) } },
     });
 
@@ -413,28 +421,109 @@ const createPackageProduct = async (
   }
 };
 
-export const create = async (product: Product): Promise<response<Product>> => {
+/** Fallo de escritura que debe deshacer la transacción y responder tal cual. */
+class ProductWriteRejected extends Error {
+  constructor(readonly rejection: response<never>) {
+    super(rejection.success ? "" : rejection.message);
+  }
+}
+
+const createVariant = (
+  product: Product,
+  db?: Prisma.TransactionClient,
+): Promise<response<Product>> => {
+  if (product.type === SingleProductType) {
+    return createSingleProduct(product, db);
+  } else if (product.type === PackageProductType) {
+    return createPackageProduct(product, db);
+  } else if (product.type === ServiceProductType) {
+    return createServiceProduct(product, db);
+  } else if (product.type === DishProductType) {
+    return createDishProduct(product, db);
+  }
+  return Promise.resolve({ success: false, message: "Invalid product type" });
+};
+
+/**
+ * Crea el producto con el `tx` recibido: valida la Kitchen y llama a la variante
+ * del tipo, que escribe todo con `tx`. Las fotos y categorías se guardan después
+ * del commit. Si algo falla lanza o devuelve el rechazo: la transacción del
+ * llamador se deshace.
+ */
+export const createProductWithin = async (
+  tx: Prisma.TransactionClient,
+  product: Product,
+): Promise<response<Product>> => {
+  await assertActiveKitchen(tx, product.companyId, product.kitchenId);
+  return createVariant(product, tx);
+};
+
+const CREATE_FAILED_MESSAGE = "Ocurrió un error interno. Inténtalo nuevamente.";
+
+/** Crea el producto y sus asignaciones en una sola transacción explícita. */
+const createWithModifiers = async (
+  product: Product,
+  modifierIds: string[],
+): Promise<response<Product>> => {
   try {
-    await assertActiveKitchen(prisma(), product.companyId, product.kitchenId);
+    return await basePrisma().$transaction(
+      async (tx) => {
+        const created = await createProductWithin(tx, product);
+        if (!created.success) {
+          // Todo se deshace: el producto no quedó creado aunque la variante lo crea antes de fallar.
+          throw new ProductWriteRejected({
+            ...created,
+            message: created.message.startsWith("El producto se creó")
+              ? CREATE_FAILED_MESSAGE
+              : created.message,
+          });
+        }
+        const assigned = await setProductModifiers(
+          product.companyId,
+          created.data.id!,
+          modifierIds,
+          tx,
+        );
+        if (!assigned.success) throw new ProductWriteRejected(assigned);
+        return created;
+      },
+      {
+        isolationLevel:
+          product.type === DishProductType
+            ? Prisma.TransactionIsolationLevel.Serializable
+            : Prisma.TransactionIsolationLevel.ReadCommitted,
+      },
+    );
   } catch (error) {
+    if (error instanceof ProductWriteRejected) return error.rejection;
     return {
       success: false,
       message:
         error instanceof Error ? error.message : "Error interno del servidor",
     };
   }
+};
+
+export const create = async (
+  input: Product,
+): Promise<response<Product>> => {
+  // `modifierIds` no es columna: se aparta antes de escribir el producto.
+  const { modifierIds, ...product } = input;
   let response: response<Product>;
 
-  if (product.type === SingleProductType) {
-    response = await createSingleProduct(product);
-  } else if (product.type === PackageProductType) {
-    response = await createPackageProduct(product);
-  } else if (product.type === ServiceProductType) {
-    response = await createServiceProduct(product);
-  } else if (product.type === DishProductType) {
-    response = await createDishProduct(product);
+  if (modifierIds !== undefined) {
+    response = await createWithModifiers(product as Product, modifierIds);
   } else {
-    return { success: false, message: "Invalid product type" };
+    try {
+      await assertActiveKitchen(prisma(), product.companyId, product.kitchenId);
+    } catch (error) {
+      return {
+        success: false,
+        message:
+          error instanceof Error ? error.message : "Error interno del servidor",
+      };
+    }
+    response = await createVariant(product as Product);
   }
 
   if (!response.success) return response;
@@ -467,7 +556,7 @@ export const create = async (product: Product): Promise<response<Product>> => {
     };
   }
 
-  return { success: true, data: { ...response.data, ...product } };
+  return { success: true, data: { ...response.data, ...product } as Product };
 };
 
 export const getTotal = async ({
@@ -658,49 +747,75 @@ const updatePackageProduct = async (
   return product;
 };
 
-export const update = async (product: Product): Promise<response<Product>> => {
-  let reactivating = false;
-  try {
-    return await prisma().$transaction(
-      async (db) => {
-        const current = await db.product.findFirst({
-          where: { id: product.id, companyId: product.companyId },
-          select: { hidden: true, kitchenId: true },
-        });
-        if (!current)
-          return { success: false, message: "Producto no encontrado" };
-        reactivating = current.hidden && !product.hidden;
-        if (!product.hidden)
-          await assertActiveKitchen(
-            db,
-            product.companyId,
-            product.kitchenId === undefined
-              ? current.kitchenId
-              : product.kitchenId,
-          );
+/**
+ * Callback de `update`: valida la Kitchen y escribe el producto con `tx`.
+ * Anota en `state` si la edición reactiva un producto oculto, antes de validar
+ * la Kitchen: si esa validación lanza, el llamador igual sabe etiquetar el error.
+ */
+export const updateProductWithin = async (
+  db: Prisma.TransactionClient,
+  product: Product,
+  state: { reactivating: boolean } = { reactivating: false },
+): Promise<response<Product>> => {
+  const current = await db.product.findFirst({
+    where: { id: product.id, companyId: product.companyId },
+    select: { hidden: true, kitchenId: true },
+  });
+  if (!current) return { success: false, message: "Producto no encontrado" };
+  state.reactivating = current.hidden && !product.hidden;
+  if (!product.hidden)
+    await assertActiveKitchen(
+      db,
+      product.companyId,
+      product.kitchenId === undefined ? current.kitchenId : product.kitchenId,
+    );
 
-        let updated: Product;
-        if (product.type === SingleProductType) {
-          updated = await updateSingleProduct(db, product);
-        } else if (product.type === PackageProductType) {
-          updated = await updatePackageProduct(db, product);
-        } else if (product.type === ServiceProductType) {
-          updated = await updateServiceProduct(db, product);
-        } else if (product.type === DishProductType) {
-          updated = await updateDishProduct(db, product);
-        } else {
-          return { success: false, message: "Invalid product type" };
-        }
-        return { success: true, data: updated };
+  let updated: Product;
+  if (product.type === SingleProductType) {
+    updated = await updateSingleProduct(db, product);
+  } else if (product.type === PackageProductType) {
+    updated = await updatePackageProduct(db, product);
+  } else if (product.type === ServiceProductType) {
+    updated = await updateServiceProduct(db, product);
+  } else if (product.type === DishProductType) {
+    updated = await updateDishProduct(db, product);
+  } else {
+    return { success: false, message: "Invalid product type" };
+  }
+  return { success: true, data: updated };
+};
+
+export const update = async (input: Product): Promise<response<Product>> => {
+  // `modifierIds` no es columna: se aparta antes de escribir el producto.
+  const { modifierIds, ...rest } = input;
+  const product = rest as Product;
+  const state = { reactivating: false };
+  try {
+    // Sin asignaciones que escribir, el cliente es el de siempre; con ellas, el
+    // raíz: una transacción propia que nunca anida sobre otra.
+    const client = modifierIds === undefined ? prisma() : basePrisma();
+    return await client.$transaction(
+      async (db) => {
+        const updated = await updateProductWithin(db, product, state);
+        if (!updated.success || modifierIds === undefined) return updated;
+        const assigned = await setProductModifiers(
+          product.companyId,
+          product.id!,
+          modifierIds,
+          db,
+        );
+        if (!assigned.success) throw new ProductWriteRejected(assigned);
+        return updated;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
   } catch (error) {
+    if (error instanceof ProductWriteRejected) return error.rejection;
     return {
       success: false,
       message:
         error instanceof Error ? error.message : "Error interno del servidor",
-      ...(reactivating && error instanceof KitchenConfigurationRequiredError
+      ...(state.reactivating && error instanceof KitchenConfigurationRequiredError
         ? { type: "KitchenConfigurationRequired" as const }
         : {}),
     };
