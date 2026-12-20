@@ -1,7 +1,10 @@
 import { OrderItem } from "@/order/types";
-import { formatPrice } from "@/lib/utils";
+import { cn, formatPrice } from "@/lib/utils";
 import { Button } from "@/shared/components/ui/button";
-import { Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
+import { Badge } from "@/shared/components/ui/badge";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import type { LineMark } from "@/new-order/store";
 import KgQuantity from "@/new-order/components/cart/kg-quantity";
 import { AddDiscountModal } from "@/new-order/components/cart/add-discount-modal";
 import UnitQuantityComponent from "@/new-order/components/cart/unit-quantity";
@@ -12,6 +15,10 @@ interface CartItemProps {
   increaseQuantity: (orderItemId: string) => void;
   decreaseQuantity: (orderItemId: string) => void;
   removeOrderItem: (orderItemId: string) => void;
+  /** Solo en productos con algo que elegir: abre el selector con lo elegido. */
+  onEditOptions?: (item: OrderItem) => void;
+  /** `LineRejected` o `PriceChanged` sobre esta línea. */
+  mark?: LineMark;
 }
 
 export default function CartItem({
@@ -19,9 +26,18 @@ export default function CartItem({
   increaseQuantity,
   decreaseQuantity,
   removeOrderItem,
+  onEditOptions,
+  mark,
 }: CartItemProps) {
+  const rejected = mark?.kind === "rejected";
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b px-1 py-2 @xl:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b px-1 py-2 @xl:grid-cols-[minmax(0,1fr)_auto_auto_auto]",
+        rejected && "rounded-lg border border-destructive bg-destructive/5",
+      )}
+      data-line-mark={mark?.kind}
+    >
       <div className="flex min-w-0 items-center gap-2">
         <ProductThumbnail src={item.productPhotoUrl} className="size-10" />
         <div className="min-w-0">
@@ -30,6 +46,22 @@ export default function CartItem({
             {formatPrice(item.productPrice)} /{" "}
             {item.unitType === "kg" ? "kg" : "und"}
           </p>
+          <SaleLineModifiers
+            modifiers={item.modifiers}
+            priceSource={item.priceSource}
+            notes={item.notes}
+            className="mt-1"
+          />
+          {mark?.kind === "repriced" && (
+            <Badge variant="outline" className="mt-1 border-primary text-primary">
+              Precio actualizado
+            </Badge>
+          )}
+          {rejected && (
+            <p role="alert" className="mt-1 text-sm text-destructive">
+              {mark.message}
+            </p>
+          )}
           {item.discountAmount > 0 && (
             <p className="mt-1 text-sm text-muted-foreground">
               Descuento: −{formatPrice(item.discountAmount)}
@@ -52,6 +84,18 @@ export default function CartItem({
         {formatPrice(item.total)}
       </p>
       <div className="flex justify-end @xl:col-start-4 @xl:row-start-1">
+        {onEditOptions && (
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label={`Editar opciones de ${item.productName}`}
+            title="Editar opciones"
+            onClick={() => onEditOptions(item)}
+          >
+            <Pencil aria-hidden="true" />
+          </Button>
+        )}
         <AddDiscountModal orderItem={item} />
         <Button
           type="button"

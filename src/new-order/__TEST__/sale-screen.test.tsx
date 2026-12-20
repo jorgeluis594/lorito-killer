@@ -5,6 +5,11 @@ import Cart from "../components/cart/cart";
 
 const state = vi.hoisted(() => ({
   order: {} as ReturnType<typeof initOrderFormStore>["order"],
+  lineMarks: {} as ReturnType<typeof initOrderFormStore>["lineMarks"],
+  priceNotice: null as string | null,
+}));
+vi.mock("@/modifier/sale-actions", () => ({
+  listSaleModifiers: async () => ({ success: false, message: "sin red" }),
 }));
 vi.mock("@/new-order/order-form-provider", () => ({
   useOrderFormStore: (selector: (value: typeof state) => unknown) =>

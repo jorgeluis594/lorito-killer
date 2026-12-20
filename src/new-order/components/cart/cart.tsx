@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowRight, Check, ShoppingBasket, Trash2 } from "lucide-react";
 import type { DocumentType } from "@/document/types";
 import {
@@ -42,10 +42,38 @@ import AddExpense from "@/cash-shift/components/add_expense";
 import { useCompany } from "@/lib/use-company";
 import CartItem from "@/new-order/components/cart/cart-item";
 import ProductsSearcher from "@/new-order/components/products-view/products-searcher";
+import SaleSelectorHost, {
+  type SelectorTarget,
+} from "@/modifier/components/sale-selector-host";
+import type { SaleProductRef } from "@/modifier/components/modifier-selector";
+import { useSaleModifiers } from "@/modifier/use-sale-modifiers";
+import { selectionsFromSnapshot } from "@/modifier/use-cases/sale-selector";
+import { isDishProduct, isSingleProduct, type Product } from "@/product/types";
+import type { OrderItem } from "@/order/types";
+import PriceNotice from "@/new-order/components/cart/price-notice";
+
+/** Lo que la venta necesita al confirmar el selector. */
+type PosSelectorMeta = {
+  product: Product | null;
+  /** `OrderItem.id` de la línea que se edita. */
+  editingId: string | null;
+  isDish: boolean;
+  afterAdd?: () => void;
+};
+
+const toProductRef = (product: Product): SaleProductRef => ({
+  id: product.id!,
+  name: product.name,
+  price: product.price,
+  unit: isSingleProduct(product) && product.unitType === "kg" ? "kg" : "unit",
+});
 
 export default function Cart() {
   const order = useOrderFormStore((state) => state.order);
+  const lineMarks = useOrderFormStore((state) => state.lineMarks);
   const {
+    addProduct,
+    updateOrderItemOptions,
     setDocumentType,
     increaseQuantity,
     decreaseQuantity,
@@ -62,6 +90,45 @@ export default function Cart() {
   const [customerName, setCustomerName] = useState("");
   const needsCustomer = order.documentType === "invoice" && !order.customer;
   const nameOnlyCustomer = buildNameOnlyCustomer(customerName);
+  const saleModifiers = useSaleModifiers();
+  const [selector, setSelector] = useState<SelectorTarget<PosSelectorMeta> | null>(
+    null,
+  );
+  const dishProductIds = useRef(new Set<string>());
+
+  const openSelectorForProduct = (product: Product, afterAdd: () => void) => {
+    if (isDishProduct(product)) dishProductIds.current.add(product.id!);
+    setSelector({
+      product: toProductRef(product),
+      initial: null,
+      meta: {
+        product,
+        editingId: null,
+        isDish: isDishProduct(product),
+        afterAdd,
+      },
+    });
+  };
+
+  const openSelectorForItem = (item: OrderItem) =>
+    setSelector({
+      product: {
+        id: item.productId,
+        name: item.productName,
+        price: item.basePrice ?? item.productPrice,
+        unit: item.unitType === "kg" ? "kg" : "unit",
+      },
+      initial: {
+        selections: selectionsFromSnapshot(item.modifiers),
+        quantity: item.quantity,
+        notes: item.notes ?? "",
+      },
+      meta: {
+        product: null,
+        editingId: item.id,
+        isDish: dishProductIds.current.has(item.productId),
+      },
+    });
 
   return (
     <div className="mx-auto flex h-full max-w-[1600px] flex-col px-3 pt-3 sm:px-6">
@@ -180,6 +247,13 @@ export default function Cart() {
                         increaseQuantity={increaseQuantity}
                         decreaseQuantity={decreaseQuantity}
                         removeOrderItem={removeOrderItem}
+                        mark={lineMarks[item.id]}
+                        onEditOptions={
+                          saleModifiers.catalog.products[item.productId]
+                            ?.needsSelector
+                            ? openSelectorForItem
+                            : undefined
+                        }
                       />
                     </li>
                   ))}
@@ -317,6 +391,7 @@ export default function Cart() {
             )}
           </section>
           <footer className="flex shrink-0 flex-col gap-3 border-t px-4 py-4">
+            <PriceNotice />
             <div>
               <p className="text-sm text-muted-foreground">Total de la venta</p>
               <p
@@ -348,7 +423,10 @@ export default function Cart() {
             mobileView === "products" ? "flex" : "hidden",
           )}
         >
-          <ProductsSearcher />
+          <ProductsSearcher
+            saleModifiers={saleModifiers}
+            onOpenSelector={openSelectorForProduct}
+          />
           <Button
             className="mt-3 shrink-0 lg:hidden"
             onClick={() => setMobileView("cart")}
@@ -362,6 +440,29 @@ export default function Cart() {
       <PaymentModal
         isOpen={openPaymentModal}
         onOpenChange={setOpenPaymentModal}
+        onCatalogStale={() => void saleModifiers.reload()}
+      />
+      <SaleSelectorHost<PosSelectorMeta>
+        target={selector}
+        saleModifiers={saleModifiers}
+        // Nueva venta no genera comanda: sin campo de nota.
+        showNotes={false}
+        onClose={() => setSelector(null)}
+        onConfirm={(target, { quantity, line }) => {
+          const { product, editingId, isDish, afterAdd } = target.meta;
+          if (editingId) {
+            updateOrderItemOptions(
+              editingId,
+              { ...line, notes: undefined },
+              quantity,
+              { isDish },
+            );
+          } else if (product) {
+            addProduct(product, quantity, { ...line, notes: null });
+          }
+          setSelector(null);
+          afterAdd?.();
+        }}
       />
     </div>
   );
