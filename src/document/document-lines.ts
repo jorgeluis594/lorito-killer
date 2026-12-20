@@ -1,5 +1,5 @@
 import { describeSaleLineModifiers } from "@/modifier/components/sale-line-modifiers";
-import type { Discount, Order, OrderItem } from "@/order/types";
+import type { Order, OrderItem } from "@/order/types";
 import { groupDisplayLines } from "@/order/use-cases/group-display-lines";
 
 export const SHIPPING_LINE_NAME = "Envío";
@@ -28,7 +28,6 @@ export type DocumentLine = {
   unitPrice: number;
   netTotal: number;
   discountAmount: number;
-  discount?: Discount;
   total: number;
 };
 
@@ -58,9 +57,20 @@ export const truncateDocumentItemText = (
         .join("")}…`;
 
 /**
+ * ¿Lleva fila de descuento? Una línea agrupada suma los descuentos de sus
+ * miembros, así que solo el monto sumado es confiable: ningún destino lee el
+ * objeto `discount` de una línea.
+ */
+export const hasItemDiscount = (line: Pick<DocumentLine, "discountAmount">) =>
+  line.discountAmount > 0;
+
+/**
  * Proyección documental compartida por FactPro, PDF, ticket y térmica.
  * Es independiente de `order.orderItems`, que sigue siendo la fuente del
  * inventario: el envío nunca es un producto ni genera stock.
+ *
+ * Quien arma el pedido a mano debe llenar `isDish` en cada línea: si falta, la
+ * línea se trata como no plato y se agrupa.
  */
 export const buildDocumentLines = (
   order: DocumentLinesSource,
@@ -94,7 +104,6 @@ export const buildDocumentLines = (
     unitPrice: item.productPrice,
     netTotal: item.netTotal,
     discountAmount: item.discountAmount,
-    discount: item.discount,
     total: item.total,
   }));
 

@@ -66,6 +66,13 @@ describe("ticket con sublíneas de modificadores", () => {
     expect(lines.join("\n")).toContain("+ S/ 1.50");
   });
 
+  test("un ítem agrupado con descuento sumado muestra su renglón de descuento", () => {
+    const lines = rendered([
+      { ...burger, name: "Limonada", quantity: 2, unitPrice: 5, netTotal: 10, discountAmount: 1 },
+    ]);
+    expect(lines.some((l) => /Descuento\s+- 1\.00/.test(l))).toBe(true);
+  });
+
   test("una línea sin modificadores se imprime como antes", () => {
     const lines = rendered([burger]);
     expect(lines.some((l) => l.includes("·"))).toBe(false);

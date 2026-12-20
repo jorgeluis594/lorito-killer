@@ -3,6 +3,7 @@ import {
   buildDocumentLines,
   DOCUMENT_ITEM_TEXT_MAX,
   documentItemText,
+  hasItemDiscount,
   truncateDocumentItemText,
 } from "../document-lines";
 import type { OrderItem } from "@/order/types";
@@ -176,7 +177,7 @@ describe("buildDocumentLines con modificadores", () => {
     expect(line.modifiers).toEqual([]);
   });
 
-  test("dos rondas con la misma Limonada al mismo precio dan un ítem de cantidad 2", () => {
+  test("dos rondas con la misma línea al mismo precio dan un solo ítem del comprobante", () => {
     const limonada = (id: string, price: number, createdAt: string) =>
       item({
         id,
@@ -228,8 +229,63 @@ describe("buildDocumentLines con modificadores", () => {
   });
 });
 
+describe("costo de la sublínea", () => {
+  test("muestra el costo del modificador solo en CATALOG y distinto de cero", () => {
+    const costs = (overrides: Partial<OrderItem>) =>
+      buildDocumentLines({ orderItems: [burger(overrides)] })[0].modifiers.map(
+        (m) => m.cost,
+      );
+    expect(costs({})).toEqual([null, "+ S/\u00a03.00"]);
+    expect(costs({ priceSource: "provided", basePrice: null })).toEqual([
+      null,
+      null,
+    ]);
+  });
+});
+
+describe("descuentos de líneas agrupadas", () => {
+  const limonada = (id: string, discountAmount: number, discount?: OrderItem["discount"]) =>
+    item({
+      id,
+      productId: "limonada",
+      productName: "Limonada",
+      productPrice: 5,
+      basePrice: 5,
+      quantity: 1,
+      netTotal: 5,
+      discountAmount,
+      discount,
+      total: 5 - discountAmount,
+      priceSource: "catalog",
+      modifiersKey: "",
+      modifiers: [],
+      externalRef: null,
+      createdAt: new Date(`2026-12-20T10:0${id === "a" ? 0 : 1}:00Z`),
+    });
+
+  test.each([
+    ["la primera sin descuento", 0, 1],
+    ["la primera con descuento", 1, 0],
+  ])("%s: el ítem suma el descuento y las líneas cuadran con el total", (_, a, b) => {
+    const orderItems = [
+      limonada("a", a, a ? { type: "amount", value: a } : undefined),
+      limonada("b", b, b ? { type: "amount", value: b } : undefined),
+    ];
+    const lines = buildDocumentLines({ orderItems });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ quantity: 2, netTotal: 10, discountAmount: 1, total: 9 });
+    expect(hasItemDiscount(lines[0])).toBe(true);
+    expect("discount" in lines[0]).toBe(false);
+    expect(lines.reduce((s, l) => s + l.netTotal - l.discountAmount, 0)).toBe(9);
+  });
+
+  test("una línea sin descuento no lleva fila de descuento", () => {
+    expect(hasItemDiscount(buildDocumentLines({ orderItems: [limonada("a", 0)] })[0])).toBe(false);
+  });
+});
+
 describe("documentItemText", () => {
-  test("une nombre, descripción y modificadores con «·» y sin costos", () => {
+  test("el texto del ítem une producto, descripción y modificadores", () => {
     const [line] = buildDocumentLines({ orderItems: [burger()] });
     expect(documentItemText(line)).toBe(
       "Hamburguesa clásica · Punto de cocción: Jugoso · Extra queso",
@@ -263,7 +319,7 @@ describe("truncateDocumentItemText", () => {
     expect(result.endsWith("…")).toBe(true);
   });
 
-  test("descripción de 200 caracteres y cinco modificadores: el ítem cabe en 500 y el texto completo se conserva", () => {
+  test("trunca el texto del ítem del comprobante a 500 caracteres y el ticket conserva el texto completo", () => {
     const modifiers = Array.from({ length: 5 }, (_, i) =>
       snapshot({
         modifierId: `m${i}`,

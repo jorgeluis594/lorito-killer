@@ -225,7 +225,10 @@ cobro (`CollectionResponse`, §6.5) y la anulación de abono (`PaymentVoidRespon
     orden de la huella), `priceSource = CATALOG`, sin `externalRef` y que no son plato. Así 25.00 + «Extra queso» 3.00 y
     24.00 + «Extra queso» 4.00 no se agrupan aunque los dos den 28.00, y cada sublínea muestra su costo. El grupo suma `quantity`, `discountAmount`, `netTotal` y `total`, conserva el precio
     unitario y lleva la nota y la descripción de la línea enviada primero (por `createdAt`, luego `id`). Las líneas
-    `PROVIDED`, los platos y las de precio distinto no se agrupan. Lo usan la cuenta de la mesa (`getTablePaymentData`,
+    `PROVIDED`, los platos y las de precio distinto no se agrupan. La clave no incluye el descuento de la línea: el
+    grupo une líneas con descuentos distintos (o sin descuento) y suma sus `discountAmount`. Todo destino lee ese monto
+    sumado (`discountAmount > 0` para mostrar el renglón de descuento) y ninguno lee el objeto `discount` de un miembro;
+    `DocumentLine` no lo expone. Lo usan la cuenta de la mesa (`getTablePaymentData`,
     T6), la precuenta, el ticket, el PDF y el comprobante (`buildDocumentLines`, T8: un ítem por grupo) y el detalle del
     pedido (T12). Las rondas enviadas, la cancelación de ítems y la comanda siguen por ronda; cada comanda imprime la nota
     de su ronda.
@@ -547,6 +550,8 @@ export const CollectOrderPaymentSchema = z.object({
 - `buildDocumentLines` aplica antes `groupDisplayLines` (§5.6): dos rondas con la misma «Limonada» al mismo precio dan
   un ítem de cantidad 2; a precios distintos, dos ítems. El comprobante, el ticket, la térmica y el PDF salen de esas
   líneas, así que coinciden.
+- Reimprimir un documento emitido antes de esta función agrupa sus ítems en el PDF y el ticket: los totales coinciden y
+  el XML ya enviado conserva sus ítems. El fundador lo confirma en el PR final.
 
 ### 5.17 Catálogo y ficha de producto
 

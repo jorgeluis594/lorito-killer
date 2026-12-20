@@ -30,7 +30,7 @@ import {
 import { Company } from "@/company/types";
 import { fullName } from "@/customer/utils";
 import { isBillableDocument } from "@/document/utils";
-import { buildDocumentLines } from "@/document/document-lines";
+import { buildDocumentLines, hasItemDiscount } from "@/document/document-lines";
 import { CARNET_EXTRANJERIA, Customer, DNI, RUC } from "@/customer/types";
 
 const styles = StyleSheet.create({
@@ -382,7 +382,7 @@ const Voucher = ({ order, company, document, qrBase64 }: voucherProps) => (
                 display: "flex",
                 flexDirection: "row",
                 flexWrap: "wrap",
-                marginBottom: orderItem.discount ? "2px" : "6px",
+                marginBottom: hasItemDiscount(orderItem) ? "2px" : "6px",
               }}
             >
               <Text
@@ -434,7 +434,7 @@ const Voucher = ({ order, company, document, qrBase64 }: voucherProps) => (
               </Text>
             </View>
 
-            {orderItem.discount && (
+            {hasItemDiscount(orderItem) && (
               <View
                 key={index}
                 style={{

@@ -141,7 +141,7 @@ describe("comanda con modificadores", () => {
     items: [item],
   });
 
-  test("imprime una sublínea «·» por modificador, la cantidad si es mayor que 1 y la nota como «Obs:»", () => {
+  test("la comanda muestra los modificadores bajo el plato sin importes y la nota después como Obs", () => {
     const lines = texts(
       withItem({
         productName: "Hamburguesa clásica",
@@ -179,7 +179,7 @@ describe("comanda con modificadores", () => {
     expect(text).not.toMatch(/S\/|\+ |−/);
   });
 
-  test("una comanda vieja sin modificadores se imprime igual que antes", () => {
+  test("un snapshot sin modificadores se imprime como antes", () => {
     const old = withItem({ productName: "Lomo", quantity: 2, notes: "Sin cebolla" });
     const withEmpty = withItem({
       productName: "Lomo",

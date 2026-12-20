@@ -118,4 +118,31 @@ describe("ítems de FactPro con modificadores", () => {
     expect(items[0].descripcion).toHaveLength(DOCUMENT_ITEM_TEXT_MAX);
     expect(items[0].descripcion.endsWith("…")).toBe(true);
   });
+
+  test("dos líneas iguales con descuentos distintos (una sin descuento) dan un ítem con el descuento sumado", async () => {
+    const lemonade = (id: string, discountAmount: number) =>
+      item({
+        id,
+        productId: "limonada",
+        productName: "Limonada",
+        productPrice: 5,
+        basePrice: 5,
+        netTotal: 5,
+        discountAmount,
+        discount: discountAmount
+          ? { type: "amount", value: discountAmount }
+          : undefined,
+        total: 5 - discountAmount,
+        modifiersKey: "",
+        modifiers: [],
+        createdAt: new Date(`2026-12-20T10:0${id === "a" ? 0 : 1}:00Z`),
+      });
+    const items = await sentItems([lemonade("a", 0), lemonade("b", 1)]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      cantidad: 2,
+      total: 9,
+      descuentos: { monto: 1, base: 10 },
+    });
+  });
 });

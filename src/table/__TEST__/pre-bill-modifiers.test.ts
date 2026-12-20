@@ -68,7 +68,7 @@ const printed = (preBill: PreBillSnapshot, columns = 48) =>
   );
 
 describe("precuenta con modificadores", () => {
-  test("muestra lo mismo que el ticket: sublíneas con costo solo donde corresponde", async () => {
+  test("la precuenta muestra descripción y sublíneas igual que el ticket", async () => {
     const preBill = await snapshotFor([row()]);
     const lines = printed(preBill);
     expect(lines).toContain("1 x Hamburguesa clásica");
@@ -106,6 +106,31 @@ describe("precuenta con modificadores", () => {
       limonada("b", 5.5, "2026-12-20T10:30:00Z"),
     ]);
     expect(different.items.map((i) => i.quantity)).toEqual([1, 1]);
+  });
+
+  test("dos líneas iguales con descuentos distintos (una sin descuento) suman el descuento", async () => {
+    const limonada = (id: string, discountAmount: number, at: string) =>
+      row({
+        id,
+        productId: "limonada",
+        productPrice: 5,
+        basePrice: 5,
+        netTotal: 5,
+        discountAmount,
+        total: 5 - discountAmount,
+        modifiersKey: "",
+        modifiers: [],
+        createdAt: new Date(at),
+        product: { name: "Limonada", productType: "SINGLE_PRODUCT" },
+      });
+    const preBill = await snapshotFor([
+      limonada("a", 0, "2026-12-20T10:00:00Z"),
+      limonada("b", 1, "2026-12-20T10:30:00Z"),
+    ]);
+    expect(preBill.items).toEqual([
+      expect.objectContaining({ quantity: 2, netTotal: 10, discountAmount: 1 }),
+    ]);
+    expect(printed(preBill).some((l) => /Descuento\s+- 1\.00/.test(l))).toBe(true);
   });
 
   test("los platos no se agrupan y las líneas canceladas no salen", async () => {
