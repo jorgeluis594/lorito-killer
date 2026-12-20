@@ -6,6 +6,7 @@ import {
   type PrismaClient,
 } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { currentPaymentWhere } from "@/order/current-payments";
 import { salesOrderStatusFilter } from "@/order/use-cases/sales-order-status-filter";
 import type { response } from "@/lib/types";
 import { isFeatureEnabled } from "@/feature-flags";
@@ -158,8 +159,8 @@ const fillSalesTrendBuckets = (
   return points;
 };
 
-// Fecha de la venta: primer pago o, sin pagos (histórico), creación del pedido.
-const SALE_DATE_SQL = Prisma.sql`COALESCE((SELECT MIN(p."createdAt") FROM "Payment" p WHERE p."orderId" = o."id"), o."createdAt")`;
+// Fecha de la venta: la del pago que salda (paidAt) o, en un pedido histórico sin paidAt, el primer pago o la creación.
+const SALE_DATE_SQL = Prisma.sql`COALESCE(o."paidAt", (SELECT MIN(p."createdAt") FROM "Payment" p WHERE p."orderId" = o."id"), o."createdAt")`;
 
 const buildOrderSqlFilters = (query: DashboardQuery) => {
   const filters = [
@@ -290,7 +291,13 @@ async function findCashSummary(
       where: {
         cashShiftId: { in: cashShiftIds },
         method: "CASH",
-        order: buildCompletedOrderWhere(query),
+        ...currentPaymentWhere,
+        // Lo mismo que cuenta la caja: ventas del rango sin externalRef, y los
+        // abonos y saldos de pedidos por cobrar no cancelados, de cualquier día.
+        OR: [
+          { order: { ...buildCompletedOrderWhere(query), externalRef: null } },
+          { order: { externalRef: { not: null }, status: { not: "CANCELLED" } } },
+        ],
       },
       _sum: { amount: true },
     }),
@@ -405,6 +412,7 @@ export async function findPaymentBreakdown(
     const rows = await prisma().payment.groupBy({
       by: ["method"],
       where: {
+        ...currentPaymentWhere,
         order: buildCompletedOrderWhere(query),
       },
       _sum: { amount: true },
@@ -503,7 +511,7 @@ export async function findRecentSales(
         paymentStatus: true,
         orderType: true,
         seller: { select: { name: true, email: true } },
-        payments: { select: { method: true } },
+        payments: { where: currentPaymentWhere, select: { method: true } },
         documents: {
           select: { series: true, number: true, documentType: true },
           orderBy: { createdAt: "desc" },
