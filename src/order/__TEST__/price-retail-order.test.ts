@@ -85,7 +85,10 @@ const order = (items: OrderItem[], overrides: Partial<Order> = {}): Order => {
 
 const price = (
   input: Order,
-  { products = [hamburguesa, plato, papas], catalog = [] as SaleModifier[] } = {},
+  {
+    products = [hamburguesa, plato, papas],
+    catalog = [] as SaleModifier[],
+  } = {},
 ) =>
   priceRetailOrder(input, {
     findProducts: async (ids) => products.filter((p) => ids.includes(p.id)),
@@ -95,7 +98,9 @@ const price = (
 
 describe("priceRetailOrder", () => {
   test("ignora el precio enviado por una sesión de usuario", async () => {
-    const result = await price(order([line({ productPrice: 1, total: 1, netTotal: 1 })]));
+    const result = await price(
+      order([line({ productPrice: 1, total: 1, netTotal: 1 })]),
+    );
 
     expect(result).toMatchObject({
       success: false,
@@ -194,7 +199,9 @@ describe("priceRetailOrder", () => {
           netTotal: 50,
           discountAmount: 5,
           total: 45,
-          payments: [{ cashShiftId: "caja", amount: 45, method: "credit_card" }],
+          payments: [
+            { cashShiftId: "caja", amount: 45, method: "credit_card" },
+          ],
         },
       ),
     );
@@ -238,7 +245,10 @@ describe("priceRetailOrder", () => {
     expect(result).toMatchObject({
       success: false,
       type: "PriceChanged",
-      repriced: [{ lineIndex: 0, productPrice: 32.5 }, { lineIndex: 1, productPrice: 29.5 }],
+      repriced: [
+        { lineIndex: 0, productPrice: 32.5 },
+        { lineIndex: 1, productPrice: 29.5 },
+      ],
       total: 62,
       previousTotal: 59,
     });
@@ -290,7 +300,8 @@ describe("priceRetailOrder", () => {
       success: false,
       type: "LineRejected",
       lineIndex: 1,
-      message: "El precio de Papas no puede quedar negativo con estos modificadores",
+      message:
+        "El precio de Papas no puede quedar negativo con estos modificadores",
     });
   });
 
@@ -298,7 +309,12 @@ describe("priceRetailOrder", () => {
     // El catálogo solo trae lo de la empresa: el modificador ajeno no existe para ella.
     const result = await price(
       order([
-        line({ modifiers: [snapshot(extraQueso("3.00"))], productPrice: 31, total: 31, netTotal: 31 }),
+        line({
+          modifiers: [snapshot(extraQueso("3.00"))],
+          productPrice: 31,
+          total: 31,
+          netTotal: 31,
+        }),
       ]),
       { catalog: [] },
     );
@@ -336,7 +352,11 @@ describe("priceRetailOrder", () => {
       { catalog },
     );
 
-    expect(result).toMatchObject({ success: false, type: "LineRejected", lineIndex: 0 });
+    expect(result).toMatchObject({
+      success: false,
+      type: "LineRejected",
+      lineIndex: 0,
+    });
   });
 
   test("un producto que no es de la empresa se rechaza como línea rechazada", async () => {
@@ -356,7 +376,11 @@ describe("priceRetailOrder", () => {
 
   test("una cantidad no válida se rechaza con el índice de la línea", async () => {
     const result = await price(order([line({ quantity: 0 })]));
-    expect(result).toMatchObject({ success: false, type: "LineRejected", lineIndex: 0 });
+    expect(result).toMatchObject({
+      success: false,
+      type: "LineRejected",
+      lineIndex: 0,
+    });
   });
 
   test("exige que los pagos sumen el total recalculado", async () => {
@@ -372,8 +396,22 @@ describe("priceRetailOrder", () => {
   test("un producto sin modificadores repetido en dos líneas se valora línea a línea", async () => {
     const result = await price(
       order([
-        line({ id: "a", productId: "papas", productName: "Papas", productPrice: 5, netTotal: 5, total: 5 }),
-        line({ id: "b", productId: "papas", productName: "Papas", productPrice: 5, netTotal: 5, total: 5 }),
+        line({
+          id: "a",
+          productId: "papas",
+          productName: "Papas",
+          productPrice: 5,
+          netTotal: 5,
+          total: 5,
+        }),
+        line({
+          id: "b",
+          productId: "papas",
+          productName: "Papas",
+          productPrice: 5,
+          netTotal: 5,
+          total: 5,
+        }),
       ]),
     );
     expect(result.success).toBe(true);

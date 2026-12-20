@@ -121,7 +121,10 @@ beforeEach(async () => {
   mocks.getSession.mockResolvedValue({ user: f.user("cashier") });
   mocks.failDocument.current = false;
   await f.setStockA(10);
-  await db().modifierOption.update({ where: { id: optionId }, data: { cost: 3 } });
+  await db().modifierOption.update({
+    where: { id: optionId },
+    data: { cost: 3 },
+  });
 });
 
 const snapshot = (id = modifierId, option = optionId, cost = 3) => ({
@@ -195,7 +198,9 @@ async function register(order: Order) {
 
 describe("venta del POS con modificadores", () => {
   test("guarda el precio del servidor, la huella y las copias de lo elegido", async () => {
-    const result = await register(sale([line({ quantity: 2, netTotal: 66, total: 66 })]));
+    const result = await register(
+      sale([line({ quantity: 2, netTotal: 66, total: 66 })]),
+    );
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -239,7 +244,10 @@ describe("venta del POS con modificadores", () => {
       total: 20,
     });
     const order = sale([line(), dish]);
-    await db().modifierOption.update({ where: { id: optionId }, data: { cost: 4.5 } });
+    await db().modifierOption.update({
+      where: { id: optionId },
+      data: { cost: 4.5 },
+    });
     const before = await counts();
 
     const result = await register(order);

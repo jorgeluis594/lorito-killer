@@ -8,6 +8,8 @@ import {
   createOrderFormStore,
   initOrderFormStore,
   Actions,
+  type AddOrderItemOptions,
+  type CartLine,
 } from "./store";
 import {
   PackageProductType,
@@ -27,6 +29,17 @@ import { DocumentType } from "@/document/types";
 import calculateDiscount from "@/order/use-cases/calculate_discount";
 import { log } from "@/lib/log";
 import calculateOrderItemTotals from "@/order/use-cases/calculate-order-item-totals";
+import {
+  mergeSaleLine,
+  type MergeResult,
+} from "@/modifier/use-cases/merge-sale-line";
+
+/** Lo que `mergeSaleLine` necesita de una línea: huella y nota siempre presentes. */
+const toCartLine = (item: OrderItem): CartLine => ({
+  ...item,
+  modifiersKey: item.modifiersKey ?? "",
+  notes: item.notes ?? null,
+});
 
 const OrderFormStoreContext = createContext<StoreApi<OrderFormStore> | null>(
   null,
@@ -173,63 +186,76 @@ export const useOrderFormActions = (): Actions => {
     updateTotal();
   };
 
-  const addOrderItem = (orderItem: OrderItem): void => {
+  /**
+   * Agrega o actualiza una línea con `mergeSaleLine`: misma línea (producto y
+   * huella de modificadores) se suma; con otra huella queda aparte; los platos
+   * nunca se fusionan. Devuelve el resultado para que la UI avise de notas
+   * unidas o demasiado largas.
+   */
+  const addOrderItem = (
+    orderItem: OrderItem,
+    {
+      editingIndex = null,
+      isDish = false,
+      source = "selector",
+    }: AddOrderItemOptions = {},
+  ): MergeResult<CartLine> => {
     const { order } = orderFormStoreContext.getState();
-    const index = order.orderItems.findIndex(
-      (item) => item.productId === orderItem.productId,
-    );
+    const lines = order.orderItems.map(toCartLine);
+    const result = mergeSaleLine(lines, toCartLine(orderItem), {
+      editingIndex,
+      isDish,
+      source,
+    });
+    if (result.noteTooLong) return result;
 
-    if (index !== -1) {
-      order.orderItems[index] = orderItem;
-      orderFormStoreContext.setState({
-        order: { ...order, orderItems: [...order.orderItems] },
+    const targetIndex =
+      result.mergedInto ??
+      (editingIndex !== null ? editingIndex : lines.length);
+    const totals = calculateOrderItemTotals(result.lines[targetIndex]);
+    if (!totals.success) {
+      toast({
+        variant: "destructive",
+        title: "No se pudo agregar el producto",
+        description: totals.message,
       });
-      return;
+      return { ...result, lines, mergedInto: null };
     }
 
-    order.orderItems.push(orderItem);
-    orderFormStoreContext.setState({
-      order: { ...order, orderItems: [...order.orderItems] },
-    });
+    const orderItems = [...result.lines];
+    orderItems[targetIndex] = toCartLine(totals.data);
+    orderFormStoreContext.setState({ order: { ...order, orderItems } });
 
     updateTotal();
+    stockChecker(orderItems[targetIndex].id);
+    return { ...result, lines: orderItems };
   };
 
   const addProduct = (product: Product, stock?: number) => {
-    const { order } = orderFormStoreContext.getState();
+    const quantity = stock || 1;
+    const netTotal = mul(product.price)(quantity);
 
-    const orderItem =
-      product.type === DishProductType
-        ? undefined
-        : order.orderItems.find((item) => item.productId === product.id);
-
-    if (orderItem) {
-      increaseQuantity(orderItem.id!);
-    } else {
-      const netTotal = mul(product.price)(stock || 1);
-      const orderItemId = crypto.randomUUID();
-      const oi = {
-        id: orderItemId,
+    addOrderItem(
+      {
+        id: crypto.randomUUID(),
         productId: product.id!,
         productName: product.name,
         productPhotoUrl: product.photos?.[0]?.url,
         productPrice: product.price,
+        basePrice: product.price,
+        priceSource: "catalog",
+        modifiersKey: "",
+        modifiers: [],
+        notes: null,
         unitType:
           product.type == SingleProductType ? product.unitType : UNIT_UNIT_TYPE,
-        quantity: stock || 1,
+        quantity,
         netTotal,
         discountAmount: 0,
         total: netTotal,
-      };
-
-      order.orderItems.push(oi);
-
-      orderFormStoreContext.setState(() => {
-        return { order: { ...order, orderItems: [...order.orderItems] } };
-      });
-      updateTotal();
-      stockChecker(orderItemId);
-    }
+      },
+      { source: "grid", isDish: product.type === DishProductType },
+    );
   };
 
   const setCustomer = (customer: Customer) => {
@@ -468,9 +494,13 @@ export const useOrderFormActions = (): Actions => {
     addOrderItem,
     updateOrderItem,
     setItemDiscount,
+    // La línea sin modificadores del producto: con modificadores un producto
+    // puede tener varias líneas.
     getOrderItemByProduct: (productId: string) => {
       const { order } = orderFormStoreContext.getState();
-      return order.orderItems.find((item) => item.productId === productId);
+      return order.orderItems.find(
+        (item) => item.productId === productId && !item.modifiersKey,
+      );
     },
     resetPayment: () => {
       const { order } = orderFormStoreContext.getState();

@@ -57,7 +57,10 @@ export async function priceRetailOrder(
   { findProducts, findSaleModifiers }: Dependencies,
 ): Promise<response<Order>> {
   if (!order.orderItems.length) {
-    return { success: false, message: "Agrega al menos un producto a la venta" };
+    return {
+      success: false,
+      message: "Agrega al menos un producto a la venta",
+    };
   }
 
   const productIds = [...new Set(order.orderItems.map((i) => i.productId))];
