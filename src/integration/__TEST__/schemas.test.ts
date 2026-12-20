@@ -234,6 +234,21 @@ describe("CreateOrderSchema y ReplaceOrderLinesSchema", () => {
     });
   });
 
+  test("un total negativo responde 400 al crear y al reemplazar; el precioUnitario con signo sigue pasando", () => {
+    const failure = failureOf(CreateOrderSchema, order({ total: "-5.00" }));
+    expect(failure.code).toBe("SOLICITUD_INVALIDA");
+    expect(failure.details?.[0].campo).toBe("total");
+    expect(
+      ReplaceOrderLinesSchema.safeParse({
+        revisionReferencia: "r", revisionNumero: 1, total: "-0.01", lineas: [line()],
+      }).success,
+    ).toBe(false);
+    expect(CreateOrderSchema.safeParse(order({ total: "0.00" })).success).toBe(true);
+    expect(
+      CreateOrderSchema.safeParse(order({ lineas: [line({ precioUnitario: "-1.00" })] })).success,
+    ).toBe(true);
+  });
+
   test("acepta un total y un precioUnitario de más de 8 dígitos enteros", () => {
     const big = "123456789012.00";
     expect(
