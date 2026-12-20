@@ -87,7 +87,7 @@ export type TableSession = {
   /** `Order.updatedAt`: versión para editar los datos de entrega. */
   orderVersion?: string;
   total?: number;
-  paymentStatus?: "PENDING" | "PAID";
+  paymentStatus?: "PENDING" | "PARTIAL" | "PAID";
   delivery?: SessionDelivery | null;
   currentRound: number;
   openedAt: Date;

@@ -20,7 +20,18 @@ export type ErrorResponse = {
     | "SessionInvalid"
     | "SessionUnavailable"
     | "RoundConflict"
-    | "CustomerNameConflict";
+    | "CustomerNameConflict"
+    | "ManagedExternally"
+    | "LineRejected"
+    | "ModifierChanged"
+    | "ModifierUnavailable"
+    | "DuplicateModifierName"
+    | "PriceChanged";
+  lineIndex?: number;
+  modifierIds?: string[];
+  repriced?: { lineIndex: number; productPrice: number }[];
+  total?: number;
+  previousTotal?: number;
 };
 
 export type response<DataType = any> =

@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import type { response } from "@/lib/types";
 import { recalculateOrderTotals } from "@/order/recalculate-order-totals";
 import { log } from "@/lib/log";
+import { isSerializationConflict } from "@/lib/prisma-errors";
 import { closeServiceSession } from "@/table/payment-repository";
 import { getDeliveryTransition } from "./use-cases/delivery-transition";
 import { describeUnpaidFulfillmentOrder } from "./use-cases/describe-unpaid-fulfillment-order";
@@ -20,14 +21,6 @@ import {
   toServiceOrderIdentity,
 } from "./use-cases/describe-service-order";
 
-const isSerializationConflict = (error: unknown) => {
-  const code = (error as { code?: string }).code;
-  return (
-    code === "P2034" ||
-    (code === "P2010" &&
-      (error as { meta?: { code?: string } }).meta?.code === "40001")
-  );
-};
 
 class EditRejected extends Error {}
 
