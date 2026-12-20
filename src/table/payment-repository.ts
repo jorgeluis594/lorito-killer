@@ -2,7 +2,8 @@ import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import type { response } from "@/lib/types";
 import type { AuthorizedUser } from "@/authorization/server";
-import type { Order } from "@/order/types";
+import type { Order, OrderItemModifierSnapshot } from "@/order/types";
+import { groupDisplayLines } from "@/order/use-cases/group-display-lines";
 import { mapReceiptPrintOrderItem } from "@/order/db_repository";
 import {
   buildPayments,
@@ -25,7 +26,13 @@ const include = {
       customer: true,
       payments: true,
       documents: true,
-      orderItems: { include: { product: true } },
+      orderItems: {
+        include: {
+          product: true,
+          modifiers: { orderBy: [{ sortOrder: "asc" }, { modifierName: "asc" }] },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      },
     },
   },
 } satisfies Prisma.TableSessionInclude;
@@ -59,14 +66,70 @@ export type TablePaymentData = {
   items: {
     id: string;
     name: string;
+    description: string | null;
     quantity: number;
     total: number;
+    modifiers: OrderItemModifierSnapshot[];
   }[];
   receipt: TableReceiptInput;
   cashShift: { id: string; name: string } | null;
   documents: ("ticket" | "receipt" | "invoice")[];
   result: TablePaymentResult | null;
 };
+
+type AccountItem = Session["order"] extends infer O
+  ? O extends { orderItems: (infer I)[] }
+    ? I
+    : never
+  : never;
+
+/**
+ * Líneas de la cuenta: «el pedido las suma». Las líneas iguales de rondas
+ * distintas (mismo producto, huella, precios y costos) se muestran en una con
+ * la cantidad y el importe sumados; los platos no se agrupan.
+ */
+function accountItems(items: AccountItem[]): TablePaymentData["items"] {
+  const lines = items.map((item) => ({
+    id: item.id,
+    productId: item.productId,
+    name: item.product.name,
+    quantity: item.quantity.toNumber(),
+    productPrice: item.productPrice.toNumber(),
+    basePrice: item.basePrice?.toNumber() ?? null,
+    priceSource: item.priceSource.toLowerCase() as "catalog" | "provided",
+    modifiersKey: item.modifiersKey,
+    modifiers: item.modifiers.map(
+      (m): OrderItemModifierSnapshot => ({
+        modifierId: m.modifierId,
+        optionId: m.optionId,
+        modifierName: m.modifierName,
+        optionName: m.optionName,
+        quantity: m.quantity,
+        cost: m.cost.toNumber(),
+        modifierExternalRef: m.modifierExternalRef,
+        optionExternalRef: m.optionExternalRef,
+        sortOrder: m.sortOrder,
+      }),
+    ),
+    externalRef: item.externalRef,
+    description: item.description,
+    discountAmount: item.discountAmount.toNumber(),
+    netTotal: item.netTotal.toNumber(),
+    total: item.total.toNumber(),
+    createdAt: item.createdAt,
+    isDish: item.product.productType === "DISH",
+  }));
+  return groupDisplayLines(lines, { isDish: (line) => line.isDish }).map(
+    (line) => ({
+      id: line.id,
+      name: line.name,
+      description: line.description,
+      quantity: line.quantity,
+      total: line.total,
+      modifiers: [...line.modifiers],
+    }),
+  );
+}
 
 function paidResult(session: Session): TablePaymentResult | null {
   const order = session.order;
@@ -168,14 +231,7 @@ export async function getTablePaymentData(
       total: Number(order.total),
       status: session.status,
       draftCount: Array.isArray(session.draft) ? session.draft.length : 0,
-      items: order.orderItems
-        .filter((item) => item.quantity.gt(0))
-        .map((item) => ({
-          id: item.id,
-          name: item.product.name,
-          quantity: Number(item.quantity),
-          total: Number(item.total),
-        })),
+      items: accountItems(order.orderItems),
       receipt: {
         documentType:
           order.documentType === "invoice" || order.documentType === "receipt"
