@@ -1049,6 +1049,8 @@ describe("cobro de pedidos por cobrar", () => {
       receipt: { documentType: "receipt" },
     };
     await confirmOrderCollection(body);
+    // Una emisión nueva con comprobante electrónico encola el envío.
+    expect(enqueueDocumentTaxDispatch).toHaveBeenCalledTimes(1);
     const document = await db().document.findFirstOrThrow({
       where: { orderId },
     });
@@ -1057,6 +1059,7 @@ describe("cobro de pedidos por cobrar", () => {
       reason: "already_paid",
       documentId: document.id,
     });
+    expect(enqueueDocumentTaxDispatch).toHaveBeenCalledTimes(1);
     expect(
       await verifyOrderCollection({
         orderId,
