@@ -274,7 +274,11 @@ export async function replaceProvidedLines(
 
   if (input.removedItemIds.length > 0) {
     await tx.orderItem.deleteMany({
-      where: { orderId, id: { in: [...input.removedItemIds] } },
+      where: {
+        orderId,
+        order: { companyId },
+        id: { in: [...input.removedItemIds] },
+      },
     });
   }
   if (input.updatedWithNewModifiers.length > 0) {
@@ -300,7 +304,8 @@ export async function replaceProvidedLines(
         "modifiersKey" = v."modifiersKey", "updatedAt" = now()
       FROM (VALUES ${Prisma.join(values)})
         AS v("id", "productId", "quantity", "productPrice", "total", "notes", "description", "modifiersKey")
-      WHERE o."id" = v."id" AND o."orderId" = ${orderId}`;
+      WHERE o."id" = v."id" AND o."orderId" = ${orderId}
+        AND EXISTS (SELECT 1 FROM "Order" ord WHERE ord."id" = ${orderId} AND ord."companyId" = ${companyId})`;
   }
   if (input.added.length > 0) {
     await tx.orderItem.createMany({
@@ -327,6 +332,7 @@ export async function replaceProvidedLines(
 export async function setClientRevision(
   tx: Tx,
   input: Readonly<{
+    companyId: string;
     orderId: string;
     total: Prisma.Decimal;
     revisionRef: string;
@@ -334,7 +340,7 @@ export async function setClientRevision(
   }>,
 ): Promise<void> {
   await tx.order.update({
-    where: { id: input.orderId },
+    where: { id: input.orderId, companyId: input.companyId },
     data: {
       total: input.total,
       netTotal: input.total,

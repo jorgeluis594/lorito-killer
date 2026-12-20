@@ -848,6 +848,22 @@ describe("PUT /orders/{ref}/lines (reemplazar)", () => {
     expect(next.body.error.codigo).toBe("PEDIDO_CON_COMPROBANTE");
   });
 
+  test("el reintento de la revisión aplicada devuelve las líneas en el orden del cuerpo", async () => {
+    const created = await seed();
+    const rev2 = revision(2, {
+      total: "133.00",
+      lineas: [...created.lineas].reverse(),
+    });
+    expect((await put(created.referenciaExterna, rev2)).status).toBe(200);
+    const replay = await put(created.referenciaExterna, rev2);
+    expect(replay.body.reutilizado).toBe(true);
+    expect(replay.body.lineas.map((l: any) => l.referenciaExterna)).toEqual([
+      "lin-3",
+      "lin-2",
+      "lin-1",
+    ]);
+  });
+
   test("un modificador inactivo se acepta solo en una línea que ya lo tenía", async () => {
     const created = await seed({
       total: "24.00",

@@ -54,6 +54,8 @@ export async function replaceIntegrationOrderLines(
         success: true,
         data: toPresentable(order, {
           reused: true,
+          // El reintento repite la revisión aplicada: sus líneas salen en el orden del cuerpo.
+          requestOrder: body.lineas.map((l) => l.referenciaExterna),
           appliedRevision: order.clientRevision ?? body.revisionNumero,
         }),
       };
@@ -107,6 +109,7 @@ export async function replaceIntegrationOrderLines(
         .map((i) => i.id),
     });
     await repo.setClientRevision(tx, {
+      companyId,
       orderId: order.id,
       total: new Prisma.Decimal(body.total),
       revisionRef: body.revisionReferencia,
