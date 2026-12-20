@@ -27,6 +27,7 @@ import { walletPaymentDetailsSchema } from "./wallet-payment";
 
 async function addOrderItem(
   orderId: string,
+  companyId: string,
   orderItem: OrderItem,
 ): Promise<response<OrderItem>> {
   const {
@@ -35,7 +36,7 @@ async function addOrderItem(
     productPhotoUrl,
     unitType,
     discount,
-    modifiers: _modifiers,
+    modifiers,
     priceSource,
     basePrice,
     ...orderItemData
@@ -52,6 +53,19 @@ async function addOrderItem(
         discountValue: discount?.value,
         discountType: discount ? DISCOUNT_TYPE_MAPPER[discount.type] : null,
         orderId,
+        // Copias de lo elegido, anidadas: un enunciado por línea.
+        ...(modifiers?.length
+          ? {
+              modifiers: {
+                createMany: {
+                  data: modifiers.map((modifier) => ({
+                    ...modifier,
+                    companyId,
+                  })),
+                },
+              },
+            }
+          : {}),
       },
     });
 
@@ -431,7 +445,13 @@ export const create = async (order: Order): Promise<response<Order>> => {
     });
 
     const createdOrderItemsResponses = await Promise.all(
-      orderItems.map((oi) => addOrderItem(createdOrderResponse.id, oi)),
+      orderItems.map((oi) =>
+        addOrderItem(
+          createdOrderResponse.id,
+          createdOrderResponse.companyId ?? order.companyId,
+          oi,
+        ),
+      ),
     );
 
     const { discountType, discountValue, ...createdOrderData } =
@@ -708,3 +728,18 @@ function isOrderDocumentType(
     documentType === "ticket"
   );
 }
+
+/**
+ * Productos de la empresa con lo mínimo para valorar una venta del POS. Una
+ * lectura por conjunto de líneas; los que no son de la empresa no se devuelven.
+ */
+export const findProductsForPricing = async (
+  companyId: string,
+  productIds: string[],
+): Promise<{ id: string; name: string; price: Prisma.Decimal }[]> => {
+  if (!productIds.length) return [];
+  return prisma().product.findMany({
+    where: { companyId, id: { in: productIds } },
+    select: { id: true, name: true, price: true },
+  });
+};
