@@ -37,6 +37,11 @@ const AMOUNT_MESSAGE = "Un importe lleva exactamente dos decimales";
 /** Importe con el patrón del contrato; sin tope de enteros. */
 export const AmountSchema = z.string().regex(AMOUNT_PATTERN, AMOUNT_MESSAGE);
 
+/** Total de un pedido: un total negativo no tiene sentido y responde 400. */
+export const TotalSchema = AmountSchema.refine((value) => !value.startsWith("-"), {
+  message: "El total no puede ser negativo",
+});
+
 /** Costo de modificador u opción: cabe en la columna `Decimal(10, 2)`. */
 export const CostSchema = z
   .string()
@@ -138,7 +143,7 @@ export const CreateOrderSchema = z
     referenciaExterna: reference,
     clienteId: z.string().uuid().optional(),
     vendedorId: z.string().uuid().optional(),
-    total: AmountSchema,
+    total: TotalSchema,
     lineas: lines,
   })
   .superRefine((body, ctx) => duplicateReferences(body.lineas, "lineas", ctx));
@@ -148,7 +153,7 @@ export const ReplaceOrderLinesSchema = z
   .object({
     revisionReferencia: reference,
     revisionNumero: z.number().int().min(1),
-    total: AmountSchema,
+    total: TotalSchema,
     lineas: lines,
   })
   .superRefine((body, ctx) => duplicateReferences(body.lineas, "lineas", ctx));

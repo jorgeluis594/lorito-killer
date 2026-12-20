@@ -84,6 +84,31 @@ describe("presenters", () => {
     expect(body.reutilizado).toBe(true);
   });
 
+  test("el subtotal se redondea a 2 decimales, mitad hacia arriba", () => {
+    const body = presentOrder({
+      id: "o",
+      externalRef: "w",
+      reused: false,
+      total: "3.33",
+      status: "PENDING",
+      paymentStatus: "PENDING",
+      lines: [
+        { id: "l", externalRef: "a", quantity: 0.3333, unitPrice: "10.00", description: null, notes: null, modifiers: [], requestIndex: 0 },
+        { id: "m", externalRef: "b", quantity: 0.1005, unitPrice: "10.00", description: null, notes: null, modifiers: [], requestIndex: 1 },
+      ],
+    });
+    expect(body.lineas.map((l) => l.subtotal)).toEqual(["3.33", "1.01"]);
+  });
+
+  test("la revisión añade revisionAplicada y crear no la lleva", () => {
+    const base = {
+      id: "o", externalRef: "w", reused: false, total: "0.00",
+      status: "PENDING", paymentStatus: "PENDING", lines: [],
+    };
+    expect(presentOrder({ ...base, appliedRevision: 2 })).toMatchObject({ revisionAplicada: 2 });
+    expect("revisionAplicada" in presentOrder(base)).toBe(false);
+  });
+
   test("la respuesta de sincronizar lista las opciones, desactivadas incluidas", () => {
     expect(
       presentModifierSync({

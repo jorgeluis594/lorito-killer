@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { OrderItemModifierSnapshot } from "@/order/types";
 import type { IntegrationFailure } from "@/integration/types";
+import { lineSubtotal } from "@/integration/use-cases/total-matches";
 
 type Money = Prisma.Decimal.Value;
 
@@ -38,6 +39,8 @@ export type PresentableOrder = Readonly<{
   status: string;
   paymentStatus: string;
   lines: ReadonlyArray<PresentableLine>;
+  /** Solo en la revisión (5.3): `revisionNumero` vigente tras la petición. */
+  appliedRevision?: number;
 }>;
 
 export const presentModifier = (m: PresentableModifier) => ({
@@ -61,6 +64,9 @@ export function presentOrder(order: PresentableOrder) {
     total: formatAmount(order.total),
     estado: order.status,
     estadoPago: order.paymentStatus,
+    ...(order.appliedRevision !== undefined
+      ? { revisionAplicada: order.appliedRevision }
+      : {}),
     lineas: [...order.lines]
       .sort((a, b) => a.requestIndex - b.requestIndex)
       .map((line) => ({
@@ -68,9 +74,8 @@ export function presentOrder(order: PresentableOrder) {
         referenciaExterna: line.externalRef,
         cantidad: new Prisma.Decimal(line.quantity).toNumber(),
         precioUnitario: formatAmount(line.unitPrice),
-        subtotal: formatAmount(
-          new Prisma.Decimal(line.quantity).mul(line.unitPrice),
-        ),
+        // Cantidad × precio redondeado a 2 decimales (mitad hacia arriba).
+        subtotal: formatAmount(lineSubtotal(line)),
         descripcion: line.description,
         notas: line.notes,
         modificadores: line.modifiers.map(presentModifier),
