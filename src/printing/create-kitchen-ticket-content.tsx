@@ -19,6 +19,12 @@ export type KitchenTicketContentInput = {
     quantity: number;
     cancelledQuantity?: number;
     notes?: string | null;
+    /** Copia de lo elegido, sin costos; snapshots viejos no la traen (= vacía). */
+    modifiers?: Array<{
+      modifierName: string;
+      optionName: string | null;
+      quantity: number;
+    }>;
   }>;
 };
 

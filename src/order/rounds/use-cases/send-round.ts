@@ -1,5 +1,10 @@
+import { Prisma } from "@prisma/client";
 import type { response } from "@/lib/types";
 import { DishProductType } from "@/product/types";
+import type { SaleModifier } from "@/modifier/types";
+import { mergeSaleLine } from "@/modifier/use-cases/merge-sale-line";
+import { priceCatalogLine } from "@/modifier/use-cases/price-catalog-line";
+import type { OrderItemModifierSnapshot } from "@/order/types";
 import type { RoundLineInput, SendRoundResult } from "../types";
 
 export type RoundProduct = {
@@ -10,9 +15,18 @@ export type RoundProduct = {
   kitchenId: string | null;
 };
 
-export type PersistedRoundLine = RoundLineInput & {
+/** Línea valorada en el servidor: lo que `persist` guarda tal cual. */
+export type PersistedRoundLine = {
+  productId: string;
+  quantity: number;
+  notes: string | null;
   productName: string;
+  /** Precio del producto antes de modificadores. */
+  basePrice: number;
+  /** Precio por unidad con los modificadores ya sumados. */
   productPrice: number;
+  modifiersKey: string;
+  modifiers: OrderItemModifierSnapshot[];
   kitchenId: string | null;
 };
 
@@ -23,6 +37,8 @@ export type SendRoundDependencies = {
     result: SendRoundResult;
   } | null>;
   findProducts: (productIds: string[]) => Promise<RoundProduct[]>;
+  /** Modificadores asignados a los productos, con todas sus opciones (de la empresa). */
+  findSaleModifiers: (productIds: string[]) => Promise<SaleModifier[]>;
   persist: (lines: PersistedRoundLine[]) => Promise<SendRoundResult>;
 };
 
@@ -64,24 +80,55 @@ export async function sendRound(
     };
   }
 
-  const lines: PersistedRoundLine[] = [];
-  for (const item of input.items) {
+  const catalog = await dependencies.findSaleModifiers([...productMap.keys()]);
+
+  let lines: PersistedRoundLine[] = [];
+  for (const [lineIndex, item] of input.items.entries()) {
     const product = productMap.get(item.productId)!;
-    const line = {
-      ...item,
-      notes: item.notes?.trim() || undefined,
-      productName: product.name,
-      productPrice: product.price,
-      kitchenId: product.kitchenId,
-    };
-    if (product.type === DishProductType) lines.push(line);
-    else {
-      const existingLine = lines.find(
-        (candidate) => candidate.productId === item.productId,
-      );
-      if (existingLine) existingLine.quantity += item.quantity;
-      else lines.push(line);
-    }
+    const priced = priceCatalogLine({
+      product: {
+        id: product.id,
+        name: product.name,
+        price: new Prisma.Decimal(product.price),
+      },
+      selections: item.modifiers ?? [],
+      catalog,
+    });
+    if (!priced.success)
+      return {
+        success: false,
+        type: "LineRejected",
+        lineIndex,
+        message: priced.message,
+      };
+
+    const merged = mergeSaleLine(
+      lines,
+      {
+        productId: item.productId,
+        quantity: item.quantity,
+        notes: item.notes?.trim() || null,
+        productName: product.name,
+        basePrice: priced.data.basePrice,
+        productPrice: priced.data.productPrice,
+        modifiersKey: priced.data.modifiersKey,
+        modifiers: priced.data.modifiers,
+        kitchenId: product.kitchenId,
+      },
+      {
+        editingIndex: null,
+        isDish: product.type === DishProductType,
+        source: "selector",
+      },
+    );
+    if (merged.noteTooLong)
+      return {
+        success: false,
+        type: "LineRejected",
+        lineIndex,
+        message: `Las notas de «${product.name}» juntas superan los 200 caracteres. Acorta la nota`,
+      };
+    lines = merged.lines;
   }
 
   return { success: true, data: await dependencies.persist(lines) };

@@ -118,8 +118,18 @@ function mapPrismaSession(s: PrismaSessionResult): TableSession {
     rounds.length > 0 ? Math.max(...rounds.map((round) => round.number)) : 0;
 
   return {
+    // Un borrador viejo no trae huella, copia ni elecciones: se lee como sin modificadores.
     draft: Array.isArray(s.draft)
-      ? (s.draft as import("./types").TableDraftItem[])
+      ? (s.draft as Array<Partial<import("./types").TableDraftItem>>).map(
+          (item) =>
+            ({
+              ...item,
+              notes: item.notes ?? "",
+              modifiersKey: item.modifiersKey ?? "",
+              modifiers: item.modifiers ?? [],
+              selections: item.selections ?? [],
+            }) as import("./types").TableDraftItem,
+        )
       : [],
     draftRevision: s.draftRevision ?? 0,
     id: s.id,

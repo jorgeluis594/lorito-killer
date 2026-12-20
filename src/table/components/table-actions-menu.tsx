@@ -56,6 +56,9 @@ import {
 } from "@/shared/components/ui/select";
 import { getMany } from "@/product/api_repository";
 import { isDishProduct, type Product } from "@/product/types";
+import { mergeSaleLine } from "@/modifier/use-cases/merge-sale-line";
+import type { ModifierSelectionInput } from "@/modifier/types";
+import type { OrderItemModifierSnapshot } from "@/order/types";
 import { cn } from "@/lib/utils";
 import { formatPrice } from "@/lib/utils";
 import { differenceInMinutes } from "date-fns";
@@ -66,6 +69,9 @@ type CartItem = {
   productPrice: number;
   quantity: number;
   notes: string;
+  modifiersKey: string;
+  modifiers: OrderItemModifierSnapshot[];
+  selections: ModifierSelectionInput[];
 };
 
 function OrderSummary({
@@ -206,28 +212,27 @@ export function TableActionsMenu({
 
   const addToCart = useCallback((product: Product) => {
     roundIdRef.current = null;
-    setCart((prev) => {
-      const existing = isDishProduct(product)
-        ? undefined
-        : prev.find((item) => item.productId === product.id!);
-      if (existing) {
-        return prev.map((item) =>
-          item.productId === product.id!
-            ? { ...item, quantity: item.quantity + 1 }
-            : item,
-        );
-      }
-      return [
-        ...prev,
-        {
-          productId: product.id!,
-          productName: product.name,
-          productPrice: product.price,
-          quantity: 1,
-          notes: "",
-        },
-      ];
-    });
+    setCart(
+      (prev) =>
+        mergeSaleLine(
+          prev,
+          {
+            productId: product.id!,
+            productName: product.name,
+            productPrice: product.price,
+            quantity: 1,
+            notes: "",
+            modifiersKey: "",
+            modifiers: [],
+            selections: [],
+          },
+          {
+            editingIndex: null,
+            isDish: isDishProduct(product),
+            source: "grid",
+          },
+        ).lines,
+    );
   }, []);
 
   const updateCartQuantity = useCallback((index: number, delta: number) => {
@@ -276,6 +281,7 @@ export function TableActionsMenu({
         quantity: item.quantity,
         productPrice: item.productPrice,
         notes: item.notes.trim() || undefined,
+        modifiers: item.selections,
       }));
       const result = await addRoundAction(
         table.id,
