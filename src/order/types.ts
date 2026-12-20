@@ -118,3 +118,18 @@ export type Payment =
   | DebitCardPayment
   | WalletPayment
   | CashPayment;
+
+// Provisional de T1: lo define T0 (§6.2 del diseño técnico); al integrar T0 se conserva su versión.
+export type PriceSource = "catalog" | "provided";
+
+export type OrderItemModifierSnapshot = Readonly<{
+  modifierId: string | null;
+  optionId: string | null;
+  modifierName: string;
+  optionName: string | null;
+  quantity: number;
+  cost: number;
+  modifierExternalRef: string | null;
+  optionExternalRef: string | null;
+  sortOrder: number;
+}>;
