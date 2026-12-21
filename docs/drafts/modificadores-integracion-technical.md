@@ -538,7 +538,8 @@ export const CollectOrderPaymentSchema = z.object({
 
 - Escrituras de sesión del catálogo: relee en la transacción y, si `isManagedExternally`, devuelve
   `{ success: false, type: "ManagedExternally", message: managedMessage(name) }`; el repositorio filtra además
-  `externalRef: null`.
+  `externalRef: null`, y la escritura del modificador es un `updateMany` con `{ id, companyId, externalRef: null }`: si
+  no actualiza exactamente una fila responde `ManagedExternally`, así que ni una carrera toca lo gestionado.
 - Asignación desde la ficha: `setProductModifiers` conserva las asignaciones gestionadas y solo escribe las del ERP.
 - Pedidos gestionados: ninguna acción de sesión edita líneas de un pedido sin sesión (las rondas exigen `TableSession`).
   `cancelOrder` rechaza un pedido con `externalRef`: «Este pedido lo administra Tienda Web y no se puede anular desde el
@@ -587,6 +588,21 @@ export const CollectOrderPaymentSchema = z.object({
   producto (gestionado incluido): `{ type: "DuplicateModifierName", modifierIds, message: «Este producto ya tiene un
   modificador llamado «Salsas». Cambia el nombre de uno de los dos» }`. El buscador de la ficha hace la misma comprobación
   antes de agregar. Nombre único entre los activos del ERP y cantidad máxima de 10 por opción, como en el producto.
+- Decisiones de la implementación de la ficha (T11):
+  - **Posición de la sección:** en los cajones de producto y de paquete «Imágenes» es la primera sección, así que
+    «Modificadores» va al final, después de «Precios»; en el cajón de servicio va antes de «Imágenes».
+  - **Sin confirmación de descarte en el cajón de producto:** el supuesto de reutilizar «la confirmación de descarte que
+    el panel ya tiene» era erróneo. El panel del catálogo sí pregunta «¿Descartar los cambios?», pero el cajón del
+    producto no tiene esa confirmación y no se añadió.
+  - **Nombre repetido solo con un modificador nuevo:** `setProductModifiers` rechaza el nombre repetido únicamente si
+    interviene un modificador recién agregado; si no, un producto con una colisión previa (por ejemplo, de una
+    sincronización de la integración) nunca podría guardarse. La interfaz marca ambas filas.
+  - **Deuda de orden de venta:** las asignaciones del ERP toman `sortOrder` = máximo gestionado + 1 + posición; una
+    sincronización posterior con un `sortOrder` mayor puede intercalarse con ellas en el orden de venta.
+  - **Error de unicidad:** el mensaje de nombre repetido solo sale cuando el `P2002` viene del índice
+    `Modifier_companyId_lower_name_active_erp_key`; cualquier otra violación única se registra y responde el error
+    genérico. Las funciones `createProductWithin` y `updateProductWithin` descartan `modifierIds` antes de escribir el
+    producto.
 - `negativePriceRisk(price, modifiers)` (puro): suma por modificador los costos negativos elegibles con cantidad 1 (los
   más negativos hasta `maxSelect`; los «Siempre incluido» siempre); `true` si `price + Σ < 0`. Solo avisa.
 

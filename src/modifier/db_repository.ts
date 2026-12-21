@@ -1,5 +1,12 @@
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import type { ErrorResponse, successResponse } from "@/lib/types";
+import { isManagedExternally, managedMessage } from "@/modifier/use-cases/managed";
+import {
+  planModifierEdit,
+  type ModifierEditRejection,
+} from "@/modifier/use-cases/plan-modifier-edit";
+import type { ModifierFormValues } from "@/modifier/schema";
 import type {
   CurrentModifier,
   ModifierSyncPlan,
@@ -330,5 +337,327 @@ export async function applyModifierSyncPlan(
       externalRef: o.externalRef as string,
       active: o.active,
     })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Escrituras de sesión del catálogo y de la ficha de producto (T11). Reciben
+// `tx`: corren dentro de la transacción que abre la acción o el producto.
+// ---------------------------------------------------------------------------
+
+/** Índice único parcial: nombre único entre los modificadores activos del ERP. */
+export const MODIFIER_NAME_INDEX = "Modifier_companyId_lower_name_active_erp_key";
+
+/** `true` si el `P2002` viene del índice del nombre y no de otra restricción. */
+export function isModifierNameViolation(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== "P2002"
+  ) {
+    return false;
+  }
+  const target = (error.meta as { target?: unknown } | undefined)?.target;
+  return Array.isArray(target)
+    ? target.includes(MODIFIER_NAME_INDEX)
+    : target === MODIFIER_NAME_INDEX;
+}
+
+export const MODIFIER_CHANGED_MESSAGE =
+  "Este modificador cambió mientras lo editabas. Recarga para ver la versión actual y vuelve a aplicar tus cambios";
+export const DUPLICATE_MODIFIER_NAME_MESSAGE = "Ya hay un modificador con ese nombre";
+export const MODIFIER_UNAVAILABLE_MESSAGE = "Este modificador ya no se puede asignar";
+
+export type ModifierFormField = ModifierEditRejection["field"] | "cost";
+
+/** Rechazo de una escritura de catálogo; `field` dice qué campo marcar. */
+export type ModifierSaveFailure = ErrorResponse & { field?: ModifierFormField };
+export type ModifierSaveResult =
+  | successResponse<CatalogModifier>
+  | ModifierSaveFailure;
+
+const normalizeName = (name: string) => name.trim().toLocaleLowerCase("es");
+
+/**
+ * Crea o edita un modificador del ERP. Bloquea la fila, rechaza lo gestionado,
+ * compara la versión (`updatedAt`) con la que vio quien edita y aplica
+ * `planModifierEdit`. Desactiva, no borra, y toca siempre `updatedAt`.
+ * El nombre único entre los activos del ERP lo garantiza el índice parcial; la
+ * lectura previa solo da el mensaje sin abortar la transacción.
+ */
+export async function saveCatalogModifier(
+  companyId: string,
+  form: ModifierFormValues,
+  db: Db,
+  integrationName?: string | null,
+): Promise<ModifierSaveResult> {
+  let currentOptions: ModifierOptionView[] = [];
+
+  if (form.id) {
+    const locked = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT "id" FROM "Modifier"
+      WHERE "id" = ${form.id} AND "companyId" = ${companyId}
+      FOR UPDATE`);
+    if (!locked.length) {
+      return { success: false, message: "No encontramos este modificador" };
+    }
+    const row = await db.modifier.findUniqueOrThrow({
+      where: { id: form.id },
+      include: { options: { orderBy: optionsOrder } },
+    });
+    if (isManagedExternally(row)) {
+      return {
+        success: false,
+        type: "ManagedExternally",
+        message: managedMessage(integrationName),
+      };
+    }
+    if (
+      !form.expectedUpdatedAt ||
+      row.updatedAt.getTime() !== new Date(form.expectedUpdatedAt).getTime()
+    ) {
+      return {
+        success: false,
+        type: "ModifierChanged",
+        message: MODIFIER_CHANGED_MESSAGE,
+      };
+    }
+    currentOptions = row.options.map(toOptionView);
+  }
+
+  const planned = planModifierEdit(
+    form.id ? { options: currentOptions } : null,
+    {
+      name: form.name,
+      kind: form.kind,
+      cost: form.cost !== undefined ? new Prisma.Decimal(form.cost) : null,
+      options: form.options.map((option) => ({
+        id: option.id,
+        name: option.name,
+        cost: new Prisma.Decimal(option.cost),
+        active: option.active,
+      })),
+      minSelect: form.minSelect,
+      maxSelect: form.maxSelect,
+      active: form.active,
+    },
+  );
+  if (!planned.success) {
+    return { success: false, message: planned.message, field: planned.field };
+  }
+  const { plan } = planned;
+
+  if (plan.modifier.active) {
+    const clash = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT "id" FROM "Modifier"
+      WHERE "companyId" = ${companyId}
+        AND "externalRef" IS NULL
+        AND "active" = true
+        AND lower("name") = lower(${plan.modifier.name})
+        AND "id" <> ${form.id ?? ""}
+      LIMIT 1`);
+    if (clash.length) {
+      return {
+        success: false,
+        message: DUPLICATE_MODIFIER_NAME_MESSAGE,
+        field: "name",
+      };
+    }
+  }
+
+  let modifierId = form.id;
+  if (modifierId) {
+    // El filtro `externalRef: null` va en la propia escritura: lo gestionado nunca se toca.
+    const updated = await db.modifier.updateMany({
+      where: { id: modifierId, companyId, externalRef: null },
+      data: { ...plan.modifier, updatedAt: new Date() },
+    });
+    if (updated.count !== 1) {
+      return {
+        success: false,
+        type: "ManagedExternally",
+        message: managedMessage(integrationName),
+      };
+    }
+  } else {
+    const created = await db.modifier.create({
+      data: { companyId, externalRef: null, ...plan.modifier },
+      select: { id: true },
+    });
+    modifierId = created.id;
+  }
+
+  if (plan.optionsToCreate.length) {
+    await db.modifierOption.createMany({
+      data: plan.optionsToCreate.map((option) => ({
+        companyId,
+        modifierId: modifierId as string,
+        ...option,
+      })),
+    });
+  }
+  for (const { id, ...data } of plan.optionsToUpdate) {
+    await db.modifierOption.updateMany({
+      where: { id, modifierId, companyId, externalRef: null },
+      data,
+    });
+  }
+
+  const saved = await findCatalogModifier(companyId, modifierId, db);
+  if (!saved) throw new Error("El modificador guardado no se pudo leer");
+  return { success: true, data: saved };
+}
+
+export type ProductModifiersFailure = ErrorResponse & {
+  type: "ModifierUnavailable" | "DuplicateModifierName";
+  modifierIds: string[];
+};
+export type SetProductModifiersResult =
+  | successResponse<{ modifierIds: string[] }>
+  | ProductModifiersFailure
+  | (ErrorResponse & { type?: undefined });
+
+/**
+ * Ids asignados a un producto en el orden de la ficha: primero los gestionados
+ * por la integración (por su orden), después los del ERP.
+ */
+export async function findProductModifierIds(
+  companyId: string,
+  productId: string,
+  db: Db = prisma(),
+): Promise<string[]> {
+  const rows = await db.productModifier.findMany({
+    where: { companyId, productId },
+    orderBy: [{ sortOrder: "asc" }, { modifierId: "asc" }],
+    select: {
+      modifierId: true,
+      modifier: { select: { externalRef: true, companyId: true } },
+    },
+  });
+  const own = rows.filter((row) => row.modifier.companyId === companyId);
+  const managed = own.filter((row) => row.modifier.externalRef != null);
+  const erp = own.filter((row) => row.modifier.externalRef == null);
+  return [...managed, ...erp].map((row) => row.modifierId);
+}
+
+/**
+ * Escribe las asignaciones del ERP de un producto en el orden recibido y
+ * conserva las gestionadas, que van primero. Relee los modificadores dentro de
+ * la transacción: rechaza (sin guardar nada) uno de otra empresa, uno nuevo
+ * inactivo o gestionado (`ModifierUnavailable`) y un nombre que ya tiene otro
+ * modificador del producto (`DuplicateModifierName`). Una asignación que ya
+ * existía y pasó a inactiva se conserva.
+ */
+export async function setProductModifiers(
+  companyId: string,
+  productId: string,
+  modifierIds: ReadonlyArray<string>,
+  db: Db,
+): Promise<SetProductModifiersResult> {
+  const requested = [...new Set(modifierIds)];
+
+  const product = await db.product.findFirst({
+    where: { id: productId, companyId },
+    select: { id: true },
+  });
+  if (!product) return { success: false, message: "Producto no encontrado" };
+
+  const assigned = await db.productModifier.findMany({
+    where: { productId, companyId },
+    select: {
+      modifierId: true,
+      sortOrder: true,
+      modifier: { select: { name: true, externalRef: true } },
+    },
+  });
+  const assignedIds = new Set(assigned.map((a) => a.modifierId));
+  const managedAssigned = assigned
+    .filter((a) => a.modifier.externalRef != null)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const found = requested.length
+    ? await db.modifier.findMany({
+        where: { id: { in: requested }, companyId },
+        select: { id: true, name: true, active: true, externalRef: true },
+      })
+    : [];
+  const byId = new Map(found.map((modifier) => [modifier.id, modifier]));
+
+  const unavailable = requested.filter((id) => {
+    const modifier = byId.get(id);
+    if (!modifier) return true;
+    if (assignedIds.has(id)) return false;
+    return !modifier.active || modifier.externalRef != null;
+  });
+  if (unavailable.length) {
+    return {
+      success: false,
+      type: "ModifierUnavailable",
+      modifierIds: unavailable,
+      message: MODIFIER_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  const erpIds = requested.filter((id) => byId.get(id)!.externalRef == null);
+
+  // Nombre repetido en el producto: gestionados que se conservan + lista del ERP.
+  const finalSet = [
+    ...managedAssigned.map((a) => ({
+      id: a.modifierId,
+      name: a.modifier.name,
+    })),
+    ...erpIds.map((id) => ({ id, name: byId.get(id)!.name })),
+  ];
+  for (const id of erpIds.filter((id) => !assignedIds.has(id))) {
+    const added = byId.get(id)!;
+    const key = normalizeName(added.name);
+    const clashes = finalSet.filter(
+      (other) => other.id !== id && normalizeName(other.name) === key,
+    );
+    if (clashes.length) {
+      return {
+        success: false,
+        type: "DuplicateModifierName",
+        modifierIds: [id, ...clashes.map((other) => other.id)],
+        message: `Este producto ya tiene un modificador llamado «${added.name}». Cambia el nombre de uno de los dos`,
+      };
+    }
+  }
+
+  await db.productModifier.deleteMany({
+    where: {
+      productId,
+      companyId,
+      modifierId: { notIn: erpIds },
+      modifier: { externalRef: null },
+    },
+  });
+
+  // Las del ERP van después de las gestionadas: su orden parte del mayor orden gestionado.
+  const offset =
+    managedAssigned.reduce((max, a) => Math.max(max, a.sortOrder), -1) + 1;
+  const currentOrder = new Map(assigned.map((a) => [a.modifierId, a.sortOrder]));
+  const toCreate: { modifierId: string; sortOrder: number }[] = [];
+  for (const [index, id] of erpIds.entries()) {
+    const sortOrder = offset + index;
+    if (!assignedIds.has(id)) {
+      toCreate.push({ modifierId: id, sortOrder });
+    } else if (currentOrder.get(id) !== sortOrder) {
+      await db.productModifier.update({
+        where: { productId_modifierId: { productId, modifierId: id } },
+        data: { sortOrder },
+      });
+    }
+  }
+  if (toCreate.length) {
+    await db.productModifier.createMany({
+      data: toCreate.map((row) => ({ ...row, productId, companyId })),
+    });
+  }
+
+  return {
+    success: true,
+    data: {
+      modifierIds: [...managedAssigned.map((a) => a.modifierId), ...erpIds],
+    },
   };
 }

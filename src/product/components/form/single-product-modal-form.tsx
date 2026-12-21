@@ -57,6 +57,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/components/ui/select";
+import type { response } from "@/lib/types";
+import ProductModifiersField from "@/product/components/form/product-modifiers-field";
+import { useProductModifiers } from "@/product/components/form/use-product-modifiers";
 import CategoriesModal from "@/category/components/category-list-model/category-modal";
 import { HelpTooltip } from "@/shared/components/ui/help-tooltip";
 
@@ -126,6 +129,11 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
       : productData || EMPTY_SINGLE_PRODUCT,
   });
 
+  const modifiers = useProductModifiers(
+    formStore.isNew ? undefined : formStore.product?.id,
+    formStore.open,
+  );
+
   const resetForm = () => {
     form.reset(getEmptyProductFormValues(user?.companyId));
   };
@@ -175,12 +183,31 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
   }, [formStore.open, formStore.isNew, formStore.product, user?.companyId]);
 
   const onSubmit = async (data: ProductFormValues) => {
-    formStore.setOpen(false);
+    // Con cambios en las asignaciones el panel sigue abierto hasta saber si se
+    // guardaron: un modificador que dejó de estar disponible marca su fila.
+    const modifierIds = modifiers.idsForSave();
+    if (modifierIds === undefined) formStore.setOpen(false);
+    else formStore.setPerformingAction(true);
+    const modifierFields = modifierIds === undefined ? {} : { modifierIds };
+    const rejected = (res: response<Product>) =>
+      !res.success &&
+      modifierIds !== undefined &&
+      modifiers.applyRejection(res);
     if (!formStore.isNew) {
       const res = await repository.update({
         id: formStore.product.id,
         ...transformToProduct(data, formStore.product.hidden),
+        ...modifierFields,
       });
+      if (rejected(res)) {
+        formStore.setPerformingAction(false);
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: "No se guardó el producto, " + (res.success ? "" : res.message),
+        });
+        return;
+      }
       if (res.success) {
         toast({
           description: "Producto actualizado con exito",
@@ -194,7 +221,19 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
         });
       }
     } else {
-      const res = await repository.create(transformToProduct(data));
+      const res = await repository.create({
+        ...transformToProduct(data),
+        ...modifierFields,
+      });
+      if (rejected(res)) {
+        formStore.setPerformingAction(false);
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: "No se guardó el producto, " + (res.success ? "" : res.message),
+        });
+        return;
+      }
       if (res.success) {
         toast({
           description: "Producto creado con exito",
@@ -545,6 +584,12 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
                     )}
                   />
                 </div>
+              </div>
+              <div className="border-t pt-5">
+                <ProductModifiersField
+                  state={modifiers}
+                  price={Number(form.watch("price")) || 0}
+                />
               </div>
             </form>
           </Form>

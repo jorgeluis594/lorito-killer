@@ -159,4 +159,49 @@ describe("PUT /api/products/[id]", () => {
     });
     expect(testContext.update).not.toHaveBeenCalled();
   });
+
+  test("passes modifierIds through to the repository", async () => {
+    testContext.findBy.mockResolvedValue({ success: false });
+
+    const response = await putProduct({
+      ...product("product-1"),
+      modifierIds: ["mod-b", "mod-a"],
+    });
+
+    expect(response.status).toBe(200);
+    expect(testContext.update).toHaveBeenCalledWith(
+      expect.objectContaining({ modifierIds: ["mod-b", "mod-a"] }),
+    );
+  });
+
+  test("rejects a modifierIds value that is not a list of ids", async () => {
+    const response = await putProduct({
+      ...product("product-1"),
+      modifierIds: "mod-a" as unknown as string[],
+    });
+
+    expect(response.status).toBe(400);
+    expect(testContext.update).not.toHaveBeenCalled();
+  });
+
+  test("answers a rejected assignment with its type and rows", async () => {
+    testContext.findBy.mockResolvedValue({ success: false });
+    testContext.update.mockResolvedValue({
+      success: false,
+      type: "ModifierUnavailable",
+      modifierIds: ["mod-a"],
+      message: "Este modificador ya no se puede asignar",
+    });
+
+    const response = await putProduct({
+      ...product("product-1"),
+      modifierIds: ["mod-a"],
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      type: "ModifierUnavailable",
+      modifierIds: ["mod-a"],
+    });
+  });
 });

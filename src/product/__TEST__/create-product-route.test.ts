@@ -149,4 +149,38 @@ describe("POST /api/products", () => {
       );
     });
   }
+
+  test("passes modifierIds through and answers DuplicateModifierName with its rows", async () => {
+    testContext.create.mockResolvedValue({
+      success: false,
+      type: "DuplicateModifierName",
+      modifierIds: ["mod-a", "mod-b"],
+      message:
+        "Este producto ya tiene un modificador llamado «Salsas». Cambia el nombre de uno de los dos",
+    });
+
+    const response = await postProduct({
+      ...createSingleProduct("any-company"),
+      modifierIds: ["mod-a"],
+    });
+
+    expect(testContext.create).toHaveBeenCalledWith(
+      expect.objectContaining({ modifierIds: ["mod-a"] }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      type: "DuplicateModifierName",
+      modifierIds: ["mod-a", "mod-b"],
+    });
+  });
+
+  test("rejects a modifierIds value that is not a list of ids", async () => {
+    const response = await postProduct({
+      ...createSingleProduct("any-company"),
+      modifierIds: "mod-a" as unknown as string[],
+    });
+
+    expect(response.status).toBe(400);
+    expect(testContext.create).not.toHaveBeenCalled();
+  });
 });
