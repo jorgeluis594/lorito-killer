@@ -74,7 +74,7 @@ export default function OrderPayments({
   );
 
   return (
-    <section aria-labelledby="order-payments-title" className="mt-8">
+    <section aria-labelledby="order-payments-title" className="mt-0">
       <h3 id="order-payments-title" className="mb-2 text-base font-bold">
         Pagos
       </h3>
@@ -93,14 +93,10 @@ export default function OrderPayments({
                 className="flex flex-col gap-2 p-3 sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className={voided ? "min-w-0 opacity-60" : "min-w-0"}>
-                  <p className="font-medium">
+                  <div className="flex flex-wrap items-center gap-2 font-medium">
                     {paymentMethodToText(payment.method)}
-                    {voided && (
-                      <Badge variant="outline" className="ml-2 align-middle">
-                        Anulado
-                      </Badge>
-                    )}
-                  </p>
+                    {voided && <Badge variant="outline">Anulado</Badge>}
+                  </div>
                   {reference && (
                     <p className="break-all text-sm text-muted-foreground">
                       {reference}

@@ -115,7 +115,7 @@ export default async function OrderData({
         : `Pedido del ${formatDateTime(order.createdAt)}`;
 
   return (
-    <div className="mt-4 flex h-full flex-col items-center gap-3 px-2 pb-8 md:mt-8 md:px-0">
+    <div className="mt-4 flex h-full w-screen flex-col items-center gap-3 px-2 pb-8 md:mt-8 md:w-auto md:px-0">
       <div className="w-full md:w-11/12">
         <Link
           href={exit.href}
@@ -127,9 +127,9 @@ export default async function OrderData({
       </div>
       <Card className="w-full md:w-11/12">
         <CardHeader className="mb-4 flex flex-col gap-3 space-y-0 pb-2 sm:flex-row sm:items-start sm:justify-between">
-          <CardTitle className="flex min-w-0 flex-col items-start gap-2">
-            <span className="break-words">{title}</span>
-            <span className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            <CardTitle className="break-words">{title}</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
               {order.status === "cancelled" ? (
                 <Badge variant="destructive">Venta anulada</Badge>
               ) : (
@@ -144,15 +144,19 @@ export default async function OrderData({
                   </Badge>
                 )
               )}
-              {managed && <Badge variant="secondary">{integrationName}</Badge>}
-            </span>
+              {managed && (
+                <Badge variant="secondary">
+                  {readIntegrationEnv().name ?? "Integración"}
+                </Badge>
+              )}
+            </div>
             {managed && order.revisedAt && (
-              <span className="text-sm font-normal text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Actualizado por {integrationName} el{" "}
                 {formatDateTime(order.revisedAt)}
-              </span>
+              </p>
             )}
-          </CardTitle>
+          </div>
           <div className="flex shrink-0 space-x-2">
             {document && <ReceiptPrintButton orderId={order.id!} />}
             {document &&
@@ -235,7 +239,7 @@ export default async function OrderData({
           </table>
 
           <div className="mt-8 overflow-x-auto">
-            <table className="w-full min-w-[520px] table-auto border">
+            <table className="w-full table-auto border text-sm">
               <thead>
                 <tr>
                   <th className="border bg-slate-100 py-1 pl-2 text-left font-light">
