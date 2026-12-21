@@ -20,6 +20,8 @@ vi.mock("@/modifier/db_repository", () => ({
   saveCatalogModifier: ctx.saveCatalogModifier,
   listCatalogModifiers: ctx.listCatalogModifiers,
   findProductModifierIds: vi.fn(),
+  isModifierNameViolation: (error: { meta?: { target?: unknown } }) =>
+    error?.meta?.target === "Modifier_companyId_lower_name_active_erp_key",
 }));
 
 import { listCatalog, saveModifier } from "@/modifier/actions";
@@ -131,6 +133,7 @@ describe("acciones del catálogo de modificadores", () => {
       new Prisma.PrismaClientKnownRequestError("unique", {
         code: "P2002",
         clientVersion: "test",
+        meta: { target: "Modifier_companyId_lower_name_active_erp_key" },
       }),
     );
 
@@ -141,6 +144,23 @@ describe("acciones del catálogo de modificadores", () => {
       message: "Ya hay un modificador con ese nombre",
       field: "name",
     });
+  });
+
+  test("otra violación única se registra y responde el error genérico", async () => {
+    const err = new Prisma.PrismaClientKnownRequestError("unique", {
+      code: "P2002",
+      clientVersion: "test",
+      meta: { target: "ModifierOption_one_active_implicit" },
+    });
+    ctx.transaction.mockRejectedValue(err);
+
+    const result = await saveModifier(input());
+
+    expect(result).toEqual({
+      success: false,
+      message: "No se pudo guardar. Revisa la conexión y vuelve a intentar",
+    });
+    expect(ctx.logError).toHaveBeenCalled();
   });
 
   test("un error inesperado se registra y responde un mensaje de conexión sin detalles", async () => {

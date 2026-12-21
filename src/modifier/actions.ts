@@ -9,6 +9,7 @@ import { readIntegrationEnv } from "@/integration/env";
 import {
   DUPLICATE_MODIFIER_NAME_MESSAGE,
   findProductModifierIds,
+  isModifierNameViolation,
   listCatalogModifiers,
   saveCatalogModifier,
   type ModifierSaveFailure,
@@ -60,10 +61,7 @@ const saveModifierGuarded = protectedAction(
     } catch (error) {
       // Dos guardados simultáneos con el mismo nombre: gana uno, el otro cae
       // en el índice único parcial y recibe el mismo mensaje.
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
+      if (isModifierNameViolation(error)) {
         return {
           success: false,
           message: DUPLICATE_MODIFIER_NAME_MESSAGE,

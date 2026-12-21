@@ -345,6 +345,23 @@ export async function applyModifierSyncPlan(
 // `tx`: corren dentro de la transacción que abre la acción o el producto.
 // ---------------------------------------------------------------------------
 
+/** Índice único parcial: nombre único entre los modificadores activos del ERP. */
+export const MODIFIER_NAME_INDEX = "Modifier_companyId_lower_name_active_erp_key";
+
+/** `true` si el `P2002` viene del índice del nombre y no de otra restricción. */
+export function isModifierNameViolation(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== "P2002"
+  ) {
+    return false;
+  }
+  const target = (error.meta as { target?: unknown } | undefined)?.target;
+  return Array.isArray(target)
+    ? target.includes(MODIFIER_NAME_INDEX)
+    : target === MODIFIER_NAME_INDEX;
+}
+
 export const MODIFIER_CHANGED_MESSAGE =
   "Este modificador cambió mientras lo editabas. Recarga para ver la versión actual y vuelve a aplicar tus cambios";
 export const DUPLICATE_MODIFIER_NAME_MESSAGE = "Ya hay un modificador con ese nombre";
@@ -449,11 +466,18 @@ export async function saveCatalogModifier(
 
   let modifierId = form.id;
   if (modifierId) {
-    await db.modifier.update({
-      where: { id: modifierId },
+    // El filtro `externalRef: null` va en la propia escritura: lo gestionado nunca se toca.
+    const updated = await db.modifier.updateMany({
+      where: { id: modifierId, companyId, externalRef: null },
       data: { ...plan.modifier, updatedAt: new Date() },
-      select: { id: true },
     });
+    if (updated.count !== 1) {
+      return {
+        success: false,
+        type: "ManagedExternally",
+        message: managedMessage(integrationName),
+      };
+    }
   } else {
     const created = await db.modifier.create({
       data: { companyId, externalRef: null, ...plan.modifier },

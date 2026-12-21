@@ -5,9 +5,11 @@ import prisma from "@/lib/prisma";
 import { saveModifier } from "@/modifier/actions";
 import { create, update } from "@/product/db_repository";
 import {
+  DishProductType,
   PackageProductType,
   SingleProductType,
   UNIT_UNIT_TYPE,
+  type DishProduct,
   type PackageProduct,
   type SingleProduct,
 } from "@/product/types";
@@ -383,6 +385,11 @@ afterAll(async () => {
   await db().modifierOption.deleteMany({
     where: { companyId: { in: sessionCompanies } },
   });
+  await db().productModifier.deleteMany({
+    where: { product: { companyId: { in: sessionCompanies } } },
+  });
+  await db().product.deleteMany({ where: { companyId: { in: sessionCompanies } } });
+  await db().kitchen.deleteMany({ where: { companyId: { in: sessionCompanies } } });
   await db().company.deleteMany({ where: { id: { in: sessionCompanies } } });
 });
 
@@ -866,6 +873,53 @@ describe("producto con asignaciones en una sola transacción", () => {
     const result = await create(single({ name: "Con ajeno", modifierIds: [foreign] }));
     expect(result).toMatchObject({ success: false, type: "ModifierUnavailable" });
     expect(await db().product.count({ where: { companyId: session11.company, name: "Con ajeno" } })).toBe(0);
+  });
+
+  test("un plato con modificadores se crea en la transacción Serializable con su cocina activa", async () => {
+    const kitchen = await db().kitchen.create({
+      data: { companyId: session11.company, name: `Cocina ${randomUUID()}`, status: "ACTIVE" },
+    });
+    const m = (await createModifier(session11.company, "Plato activo")).id;
+    const dish: DishProduct = {
+      companyId: session11.company,
+      type: DishProductType,
+      name: "Plato con modificador",
+      price: 30,
+      description: "",
+      photos: [],
+      categories: [],
+      hidden: false,
+      kitchenId: kitchen.id,
+      modifierIds: [m],
+    };
+
+    const result = await create(dish);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await findProductModifierIds(session11.company, result.data.id!)).toEqual([m]);
+  });
+
+  test("un plato con un modificador inactivo no deja el producto", async () => {
+    const kitchen = await db().kitchen.create({
+      data: { companyId: session11.company, name: `Cocina ${randomUUID()}`, status: "ACTIVE" },
+    });
+    const bad = (await createModifier(session11.company, "Plato inactivo", { active: false })).id;
+    const result = await create({
+      companyId: session11.company,
+      type: DishProductType,
+      name: "Plato que no se crea",
+      price: 30,
+      description: "",
+      photos: [],
+      categories: [],
+      hidden: false,
+      kitchenId: kitchen.id,
+      modifierIds: [bad],
+    } satisfies DishProduct);
+
+    expect(result).toMatchObject({ success: false, type: "ModifierUnavailable", modifierIds: [bad] });
+    expect(await db().product.count({ where: { companyId: session11.company, name: "Plato que no se crea" } })).toBe(0);
+    expect(await db().productModifier.count({ where: { modifierId: bad } })).toBe(0);
   });
 
   test("sin modifierIds, create y update siguen como hoy", async () => {

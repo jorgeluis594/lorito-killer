@@ -452,8 +452,11 @@ const createVariant = (
  */
 export const createProductWithin = async (
   tx: Prisma.TransactionClient,
-  product: Product,
+  input: Product,
 ): Promise<response<Product>> => {
+  // `modifierIds` no es columna: nunca llega a la escritura del producto.
+  const { modifierIds: _modifierIds, ...rest } = input;
+  const product = rest as Product;
   await assertActiveKitchen(tx, product.companyId, product.kitchenId);
   return createVariant(product, tx);
 };
@@ -754,9 +757,12 @@ const updatePackageProduct = async (
  */
 export const updateProductWithin = async (
   db: Prisma.TransactionClient,
-  product: Product,
+  input: Product,
   state: { reactivating: boolean } = { reactivating: false },
 ): Promise<response<Product>> => {
+  // `modifierIds` no es columna: nunca llega a la escritura del producto.
+  const { modifierIds: _modifierIds, ...rest } = input;
+  const product = rest as Product;
   const current = await db.product.findFirst({
     where: { id: product.id, companyId: product.companyId },
     select: { hidden: true, kitchenId: true },
