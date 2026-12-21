@@ -44,6 +44,7 @@ async function loadDocuments(
         documentStatus: document.status,
         orderCreatedAt: document.orderCreatedAt,
         orderType: document.orderType,
+        managed: document.orderExternalRef !== null,
       }),
     })),
     pageCount: Math.ceil(countResponse.data / (query.pageSize ?? 10)),

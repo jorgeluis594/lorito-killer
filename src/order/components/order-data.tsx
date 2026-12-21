@@ -1,229 +1,345 @@
-import { walletPaymentReference } from "@/order/wallet-payment";
-import { Order } from "@/order/types";
+import Decimal from "decimal.js";
+import Link from "next/link";
+import { ArrowLeft, FileCode, TriangleAlert } from "lucide-react";
+import { Prisma } from "@prisma/client";
+import type { Order } from "@/order/types";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@/shared/components/ui/card";
-import {
-  formatPrice,
-  paymentMethodToText,
-  shortLocalizeDate,
-} from "@/lib/utils";
-import { FileCode } from "lucide-react";
+import { formatPrice } from "@/lib/utils";
 import { buttonVariants } from "@/shared/components/ui/button";
 import { UNIT_TYPE_MAPPER } from "@/product/constants";
 import { fullName } from "@/customer/utils";
 import CancelOrderButton from "@/order/components/cancel-order-button";
 import { findBillingDocumentFor } from "@/document/db_repository";
 import { correlative } from "@/document/utils";
+import { Alert, AlertDescription } from "@/shared/components/ui/alert";
 import { Badge } from "@/shared/components/ui/badge";
 import ReceiptPrintButton from "@/printing/components/receipt-print-button";
 import { getSession } from "@/lib/auth";
 import { hasPermission } from "@/authorization/helpers";
 import { canCancelOrder } from "@/order/use-cases/can-cancel-order";
+import { collectibleState } from "@/order/collectible";
+import {
+  groupDisplayLines,
+  type DisplayLine,
+} from "@/order/use-cases/group-display-lines";
+import type { OrderDetailExit } from "@/order/use-cases/order-detail-exit";
+import OrderPayments, {
+  OVERPAID_NOTICE,
+  PAYMENT_STATE_LABEL,
+  formatDateTime,
+  formatDay,
+} from "@/order/components/order-payments";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import { readIntegrationEnv } from "@/integration/env";
 
-export default async function OrderData({ order }: { order: Order }) {
+type DetailLine = Order["orderItems"][number] & DisplayLine;
+
+const toDetailLine = (item: Order["orderItems"][number]): DetailLine => ({
+  ...item,
+  basePrice: item.basePrice ?? null,
+  priceSource: item.priceSource ?? "catalog",
+  modifiersKey: item.modifiersKey ?? "",
+  modifiers: item.modifiers ?? [],
+  externalRef: item.externalRef ?? null,
+});
+
+const documentLabel = (documentType: Order["documentType"]) =>
+  documentType === "receipt"
+    ? "Boleta Electrónica"
+    : documentType === "invoice"
+      ? "Factura Electrónica"
+      : "Nota de venta";
+
+export default async function OrderData({
+  order,
+  exit,
+}: {
+  order: Order;
+  exit: OrderDetailExit;
+}) {
   const session = await getSession();
   const documentResponse = await findBillingDocumentFor(
     order.id!,
     order.companyId,
   );
+  const role = session.user?.role;
+  const can = (
+    resource: Parameters<typeof hasPermission>[1],
+    action: Parameters<typeof hasPermission>[2],
+  ) => !!role && hasPermission(role, resource, action);
+
+  const document = documentResponse.success ? documentResponse.data : null;
+  const managed = !!order.externalRef;
+  const integrationName =
+    readIntegrationEnv().name ?? "una integración externa";
+  const open = order.status === "pending" && !document;
 
   const fulfillment =
     order.orderType === "TAKE_AWAY" || order.orderType === "DELIVERY";
 
-  const hasADiscount = order.orderItems.some(
-    (orderItem) => orderItem.discountAmount > 0,
+  const paid = order.payments.reduce(
+    (acc, payment) => acc.plus(payment.amount),
+    new Decimal(0),
   );
+  const state = managed
+    ? collectibleState({
+        total: new Prisma.Decimal(order.total),
+        paid: new Prisma.Decimal(paid.toString()),
+        hasDocument: !!document,
+      })
+    : null;
+
+  const canReadPayments = can("payments", "read");
+  const unpaid = open && order.paymentStatus !== "paid";
+  const canCollect = managed && open && can("payments", "create");
+  const canVoid = managed && unpaid && can("payments", "update");
+
+  const lines = groupDisplayLines(order.orderItems.map(toDetailLine), {
+    isDish: (line) => line.isDish === true,
+  });
+  const hasADiscount = lines.some((line) => line.discountAmount > 0);
+
+  const title = document
+    ? `${documentLabel(order.documentType)} ${correlative(document)}`
+    : order.externalRef
+      ? `Pedido ${order.externalRef}`
+      : fulfillment
+        ? order.orderType === "DELIVERY"
+          ? "Pedido Delivery"
+          : "Pedido para llevar"
+        : `Pedido del ${formatDateTime(order.createdAt)}`;
 
   return (
-    <div className="h-full mt-8 flex justify-center">
-      <Card className={"w-screen md:w-11/12"}>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 mb-4">
-          <CardTitle className="flex flex-col items-start">
-            <span>
-              {order.documentType === "receipt"
-                ? "Boleta Electrónica"
-                : order.documentType === "invoice"
-                  ? "Factura Electrónica"
-                  : "Nota de venta"}{" "}
-              {documentResponse.success
-                ? correlative(documentResponse.data)
-                : fulfillment
-                  ? order.orderType === "DELIVERY"
-                    ? "Pedido Delivery"
-                    : "Pedido para llevar"
-                  : "documento no encontrado"}
+    <div className="mt-4 flex h-full flex-col items-center gap-3 px-2 pb-8 md:mt-8 md:px-0">
+      <div className="w-full md:w-11/12">
+        <Link
+          href={exit.href}
+          className={buttonVariants({ variant: "ghost", size: "sm" })}
+        >
+          <ArrowLeft aria-hidden="true" className="mr-2 size-4" />
+          {exit.label}
+        </Link>
+      </div>
+      <Card className="w-full md:w-11/12">
+        <CardHeader className="mb-4 flex flex-col gap-3 space-y-0 pb-2 sm:flex-row sm:items-start sm:justify-between">
+          <CardTitle className="flex min-w-0 flex-col items-start gap-2">
+            <span className="break-words">{title}</span>
+            <span className="flex flex-wrap items-center gap-2">
+              {order.status === "cancelled" ? (
+                <Badge variant="destructive">Venta anulada</Badge>
+              ) : (
+                state && (
+                  <Badge variant="outline" className="gap-1">
+                    {state === "overpaid" && (
+                      <TriangleAlert aria-hidden="true" className="size-3" />
+                    )}
+                    {PAYMENT_STATE_LABEL[state]}
+                    {state === "overpaid" &&
+                      `: ${formatPrice(paid.minus(order.total).toNumber())}`}
+                  </Badge>
+                )
+              )}
+              {managed && <Badge variant="secondary">{integrationName}</Badge>}
             </span>
-            {order.status === "cancelled" && (
-              <Badge variant="destructive" className="mt-2">
-                Venta anulada
-              </Badge>
+            {managed && order.revisedAt && (
+              <span className="text-sm font-normal text-muted-foreground">
+                Actualizado por {integrationName} el{" "}
+                {formatDateTime(order.revisedAt)}
+              </span>
             )}
           </CardTitle>
-          <div className="flex space-x-2">
-            {documentResponse.success && (
-              <ReceiptPrintButton orderId={order.id!} />
-            )}
-            {documentResponse.success &&
-              (documentResponse.data.documentType === "invoice" ||
-                documentResponse.data.documentType === "receipt") && (
+          <div className="flex shrink-0 space-x-2">
+            {document && <ReceiptPrintButton orderId={order.id!} />}
+            {document &&
+              (document.documentType === "invoice" ||
+                document.documentType === "receipt") && (
                 <a
                   className={buttonVariants({ variant: "ghost", size: "icon" })}
-                  href={`${documentResponse.data.xml}`}
+                  href={`${document.xml}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  aria-label="Descargar XML"
                 >
-                  <FileCode />
+                  <FileCode aria-hidden="true" />
                 </a>
               )}
-            {documentResponse.success &&
-              session.user &&
+            {document &&
               canCancelOrder({
-                hasPermission: hasPermission(
-                  session.user.role,
-                  "orders",
-                  "delete",
-                ),
+                hasPermission: can("orders", "delete"),
                 orderStatus: order.status,
-                documentStatus: documentResponse.data.status,
+                documentStatus: document.status,
                 orderCreatedAt: order.createdAt,
                 orderType: order.orderType,
+                managed,
               }) && (
                 <CancelOrderButton
                   orderId={order.id!}
-                  label={correlative(documentResponse.data)}
+                  label={correlative(document)}
                 />
               )}
           </div>
         </CardHeader>
         <CardContent>
-          <table className="table-auto border w-full">
+          <table className="w-full table-auto border">
             <tbody>
               <tr>
-                <td className="pl-2 border w-13 py-1 bg-slate-100 font-light w-56">
+                <td className="w-40 border bg-slate-100 py-1 pl-2 font-light sm:w-56">
                   Cliente
                 </td>
-                <td className="pl-2 border py-1">
+                <td className="border py-1 pl-2">
                   {order.customer ? fullName(order.customer) : "-"}
                 </td>
               </tr>
               <tr>
-                <td className="pl-2 border w-13 py-1 bg-slate-100 font-light w-56">
+                <td className="border bg-slate-100 py-1 pl-2 font-light">
                   Email
                 </td>
-                <td className="pl-2 border py-1">
+                <td className="break-all border py-1 pl-2">
                   {order.customer?.email || "No disponible"}
                 </td>
               </tr>
               <tr>
-                <td className="pl-2 border w-13 py-1 bg-slate-100 font-light w-56">
+                <td className="border bg-slate-100 py-1 pl-2 font-light">
                   Teléfono
                 </td>
-                <td className="pl-2 border py-1">
+                <td className="border py-1 pl-2">
                   {order.customer?.phoneNumber || "No disponible"}
                 </td>
               </tr>
               <tr>
-                <td className="pl-2 border w-13 py-1 bg-slate-100 font-light w-56">
-                  Fecha de compra
+                <td className="border bg-slate-100 py-1 pl-2 font-light">
+                  {managed ? "Creado" : "Fecha de compra"}
                 </td>
-                <td className="pl-2 border py-1">
-                  {shortLocalizeDate(order.createdAt!)}
+                <td className="border py-1 pl-2">
+                  {managed
+                    ? formatDay(order.createdAt)
+                    : formatDateTime(order.createdAt)}
                 </td>
               </tr>
+              {managed && order.paidAt && (
+                <tr>
+                  <td className="border bg-slate-100 py-1 pl-2 font-light">
+                    Fecha de venta
+                  </td>
+                  <td className="border py-1 pl-2">
+                    {formatDay(order.paidAt)}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
 
-          <div className="overflow-y-auto w-screen md:w-full">
-            <table className="table-auto border min-w-[600px] md:w-full mt-8">
+          <div className="mt-8 overflow-x-auto">
+            <table className="w-full min-w-[520px] table-auto border">
               <thead>
                 <tr>
-                  <th className="bg-slate-100 pl-2 border py-1 font-light">
+                  <th className="border bg-slate-100 py-1 pl-2 text-left font-light">
                     Cantidad
                   </th>
-                  <th className="bg-slate-100 pl-2 border py-1 font-light">
+                  <th className="border bg-slate-100 py-1 pl-2 text-left font-light">
                     Producto
                   </th>
-                  <th className="bg-slate-100 pl-2 border py-1 font-light">
+                  <th className="border bg-slate-100 py-1 pl-2 text-left font-light">
                     Precio
                   </th>
                   {hasADiscount && (
-                    <th className="bg-slate-100 pl-2 border py-1 font-light">
+                    <th className="border bg-slate-100 py-1 pl-2 text-left font-light">
                       Descuento
                     </th>
                   )}
-                  <th className="bg-slate-100 pl-2 border py-1 font-light">
+                  <th className="border bg-slate-100 py-1 pl-2 text-left font-light">
                     Total
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {order.orderItems.map((orderItem) => (
-                  <tr key={orderItem.id}>
-                    <td className="pl-2 border py-1">
-                      {orderItem.quantity}{" "}
-                      {UNIT_TYPE_MAPPER[orderItem.unitType]}
+                {lines.map((line) => (
+                  <tr key={line.id}>
+                    <td className="border py-1 pl-2 align-top">
+                      {line.quantity} {UNIT_TYPE_MAPPER[line.unitType]}
                     </td>
-                    <td className="pl-2 border py-1">
-                      {orderItem.productName}
+                    <td className="border py-1 pl-2 align-top">
+                      <p className="break-words">{line.productName}</p>
+                      {line.description && (
+                        <p className="break-words">{line.description}</p>
+                      )}
+                      <SaleLineModifiers
+                        modifiers={line.modifiers}
+                        priceSource={line.priceSource}
+                        notes={line.notes}
+                      />
                     </td>
-                    <td className="pl-2 border py-1">
-                      {formatPrice(orderItem.productPrice)}
+                    <td className="border py-1 pl-2 align-top">
+                      {formatPrice(line.productPrice)}
                     </td>
                     {hasADiscount && (
-                      <td className="pl-2 border py-1">
-                        {formatPrice(orderItem.discountAmount)}
+                      <td className="border py-1 pl-2 align-top">
+                        {formatPrice(line.discountAmount)}
                       </td>
                     )}
-                    <td className="pl-2 border py-1">
-                      {formatPrice(orderItem.total)}
+                    <td className="border py-1 pl-2 align-top">
+                      {formatPrice(line.total)}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="w-full flex justify-between mt-8">
-            <table className="table-auto border w-64">
-              <thead>
-                <tr>
-                  <th className="bg-slate-100 pl-2 border py-1 font-light">
-                    Método de pago
-                  </th>
-                  <th className="bg-slate-100 pl-2 border py-1 font-light">
-                    Monto
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {order.payments.map((payment) => (
-                  <tr key={payment.id}>
-                    <td className="pl-2 border py-1">
-                      {paymentMethodToText(payment.method)}
-                      {walletPaymentReference(payment) && (
-                        <p className="text-sm break-all">
-                          {walletPaymentReference(payment)}
-                        </p>
-                      )}
-                    </td>
-                    <td className="pl-2 border py-1">
-                      {formatPrice(payment.amount)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="w-56 flex flex-col">
+          {managed && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Las líneas de este pedido las administra {integrationName}
+            </p>
+          )}
+
+          <div className="mt-8 flex flex-col gap-6 md:flex-row md:items-start md:justify-between">
+            <div className="min-w-0 md:w-3/5">
+              {canReadPayments && (
+                <OrderPayments
+                  total={order.total}
+                  payments={order.payments}
+                  voidedPayments={order.voidedPayments}
+                  managed={managed}
+                  state={state}
+                  canVoid={canVoid}
+                  closedShiftNotice={managed && unpaid}
+                />
+              )}
+              {canReadPayments && state === "overpaid" && open && (
+                <Alert className="mt-4">
+                  <TriangleAlert aria-hidden="true" className="size-4" />
+                  <AlertDescription>{OVERPAID_NOTICE}</AlertDescription>
+                </Alert>
+              )}
+              {canReadPayments && canCollect && (state === "pending" || state === "partial") && (
+                <Link
+                  href={`/dashboard/pending_orders/${order.id}/collect?from=detail`}
+                  className={`${buttonVariants()} mt-4 w-full sm:w-auto`}
+                >
+                  Cobrar
+                </Link>
+              )}
+              {canReadPayments && canCollect && state === "zero_balance" && (
+                <Link
+                  href={`/dashboard/pending_orders/${order.id}/collect?from=detail`}
+                  className={`${buttonVariants()} mt-4 w-full sm:w-auto`}
+                >
+                  Emitir comprobante
+                </Link>
+              )}
+            </div>
+            <div className="flex w-full flex-col md:w-56">
               {order.discount && (
                 <>
-                  <div className="flex justify-between mt-1">
+                  <div className="mt-1 flex justify-between">
                     <p className="text-lg">Subtotal</p>
                     <p className="text-lg">{formatPrice(order.netTotal)}</p>
                   </div>
-                  <div className="flex justify-between mt-1">
+                  <div className="mt-1 flex justify-between">
                     <p className="text-lg">Descuento</p>
                     <p className="text-lg">
                       {formatPrice(order.discountAmount)}
@@ -232,14 +348,14 @@ export default async function OrderData({ order }: { order: Order }) {
                 </>
               )}
               {order.deliveryFee ? (
-                <div className="flex justify-between mt-1">
+                <div className="mt-1 flex justify-between">
                   <p className="text-lg">Envío</p>
                   <p className="text-lg">{formatPrice(order.deliveryFee)}</p>
                 </div>
               ) : null}
               <div className="flex justify-between">
-                <p className="font-bold text-2xl">Total</p>
-                <p className="font-bold text-2xl">{formatPrice(order.total)}</p>
+                <p className="text-2xl font-bold">Total</p>
+                <p className="text-2xl font-bold">{formatPrice(order.total)}</p>
               </div>
             </div>
           </div>

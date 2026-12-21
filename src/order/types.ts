@@ -131,6 +131,8 @@ export type PaymentGeneralData = {
   voidedById?: string | null;
   voidedByName?: string | null;
   voidReason?: string | null;
+  /** Solo lectura del detalle: la caja del abono ya se cerró. */
+  shiftClosed?: boolean;
   createdAt?: Date;
   updatedAt?: Date;
 };
