@@ -34,6 +34,7 @@ import SellerCodeField, {
 import { printOrderReceipt } from "@/printing/print-order-receipt";
 import { useFeatureEnabled } from "@/feature-flags/client";
 
+import PriceNotice from "@/new-order/components/cart/price-notice";
 import { walletPaymentDetailsSchema } from "@/order/wallet-payment";
 
 const PaymentViews = {
@@ -47,6 +48,8 @@ const PaymentViews = {
 interface CreateOrderModalProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
+  /** Tras `LineRejected` o `PriceChanged` el catálogo de modificadores se vuelve a pedir. */
+  onCatalogStale?: () => void;
 }
 
 const allowedCompanyIdsToSeDiscount = (
@@ -93,10 +96,18 @@ const CreateOrderButton = ({
 const PaymentModal: React.FC<CreateOrderModalProps> = ({
   isOpen,
   onOpenChange,
+  onCatalogStale,
 }) => {
   const { order, paymentMode } = useOrderFormStore((state) => state);
-  const { getPaidAmount, reset, resetPayment, setDiscount } =
-    useOrderFormActions();
+  const {
+    getPaidAmount,
+    reset,
+    resetPayment,
+    setDiscount,
+    markLineRejected,
+    applyPriceChanged,
+    dismissPriceNotice,
+  } = useOrderFormActions();
   const PaymentView = PaymentViews[paymentMode];
   const { toast } = useToast();
   const [creatingOrder, setCreatingOrder] = useState(false);
@@ -128,6 +139,7 @@ const PaymentModal: React.FC<CreateOrderModalProps> = ({
       return;
     }
 
+    dismissPriceNotice();
     setCreatingOrder(true);
     const response = await create(
       user!.id,
@@ -167,6 +179,23 @@ const PaymentModal: React.FC<CreateOrderModalProps> = ({
         });
         await signOut();
         window.location.assign(window.location.origin);
+      } else if (response.type === "PriceChanged") {
+        // La venta no se registró: las líneas toman el precio nuevo y el medio
+        // de pago escrito se conserva para revisarlo y cobrar otra vez.
+        applyPriceChanged(response);
+        onCatalogStale?.();
+      } else if (response.type === "LineRejected") {
+        // La línea queda marcada; el resto de la venta sigue intacto.
+        if (response.lineIndex !== undefined) {
+          markLineRejected(response.lineIndex, response.message);
+        }
+        onCatalogStale?.();
+        toast({
+          variant: "destructive",
+          title: "No se pudo registrar la venta",
+          description: response.message,
+        });
+        onOpenChange(false);
       } else {
         toast({
           variant: "destructive",
@@ -248,6 +277,7 @@ const PaymentModal: React.FC<CreateOrderModalProps> = ({
               onValidSellerChange={handleValidSellerChange}
             />
           )}
+          <PriceNotice />
           <PaymentView />
           {walletError && (
             <p role="status" className="text-sm text-destructive">

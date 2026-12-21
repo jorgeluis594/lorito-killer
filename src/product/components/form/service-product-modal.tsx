@@ -44,6 +44,8 @@ import { Textarea } from "@/shared/components/ui/textarea";
 import { ReloadIcon } from "@radix-ui/react-icons";
 import { getCompany } from "@/order/actions";
 import CategoriesModal from "@/category/components/category-list-model/category-modal";
+import ProductModifiersField from "@/product/components/form/product-modifiers-field";
+import { useProductModifiers } from "@/product/components/form/use-product-modifiers";
 import { HelpTooltip } from "@/shared/components/ui/help-tooltip";
 
 type ServiceProductFormValues = z.infer<typeof DishProductSchema>;
@@ -82,6 +84,8 @@ export default function ServiceProductModal({
   const [performingAction, setPerformingAction] = useState(false);
   const { toast } = useToast();
 
+  const modifiers = useProductModifiers(existingProduct?.id, open);
+
   const form = useForm<ServiceProductFormValues>({
     resolver: zodResolver(DishProductSchema),
     defaultValues: existingProduct
@@ -109,7 +113,11 @@ export default function ServiceProductModal({
   const onSubmit = async (data: ServiceProductFormValues) => {
     setPerformingAction(true);
     try {
-      const product = transformToProduct(data, isDish);
+      const modifierIds = modifiers.idsForSave();
+      const product = {
+        ...transformToProduct(data, isDish),
+        ...(modifierIds === undefined ? {} : { modifierIds }),
+      };
       const response = existingProduct
         ? await update({
             ...product,
@@ -119,6 +127,16 @@ export default function ServiceProductModal({
         : isDish
           ? await create(product)
           : await createServiceProduct(product as ProductService);
+
+      // Un modificador que dejó de estar disponible: el panel sigue abierto con la fila marcada.
+      if (!response.success && modifiers.applyRejection(response)) {
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: `No se guardó el ${isDish ? "plato" : "servicio"}, ${response.message}`,
+        });
+        return;
+      }
 
       if (response.success) {
         toast({
@@ -303,6 +321,12 @@ export default function ServiceProductModal({
                     </FormItem>
                   )}
                 />
+                <div className="border-t pt-5">
+                  <ProductModifiersField
+                    state={modifiers}
+                    price={Number(form.watch("price")) || 0}
+                  />
+                </div>
                 <div className="border-t pt-5">
                   <h3 className="mb-4 text-base font-bold">Imágenes</h3>
                   <FormField

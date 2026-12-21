@@ -1,8 +1,11 @@
+import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { log } from "@/lib/log";
 import type { response } from "@/lib/types";
-import type { RoundItem } from "./types";
+import type { RoundItem, TableDraftItem } from "./types";
 import { findActiveSession } from "./db_repository";
+import { findSaleModifiers } from "@/modifier/db_repository";
+import { buildTableDraft } from "./use-cases/build-table-draft";
 import type { TableSession } from "./types";
 
 export async function openTableForService(input: {
@@ -120,18 +123,25 @@ export async function updateTableDraft(
             message: "Esta mesa ya no admite cambios en el pedido.",
           };
         }
-        const stored = session.draft as unknown as RoundItem[];
-        const items = input.operation === "save" ? input.items ?? [] : stored;
+        const stored = session.draft as unknown as TableDraftItem[];
         if (input.operation === "read") {
           return {
             success: true,
             data: {
               revision: session.draftRevision,
               tableId: session.tableId,
-              items: stored,
+              // Un borrador viejo no trae `selections`: se envía sin modificadores.
+              items: stored.map((item) => ({
+                productId: item.productId,
+                quantity: item.quantity,
+                notes: item.notes,
+                modifiers: item.selections ?? [],
+              })),
             },
           };
         }
+        const items: RoundItem[] =
+          input.operation === "save" ? input.items ?? [] : [];
         // Leaving an established or non-empty session never releases the table; a delivery or take-away is only cancelled by an explicit release.
         if (
           input.operation === "leave" &&
@@ -166,6 +176,8 @@ export async function updateTableDraft(
             id: true,
             name: true,
             price: true,
+            productType: true,
+            unitType: true,
           },
         });
         const productMap = new Map(
@@ -178,13 +190,30 @@ export async function updateTableDraft(
               "Un producto ya no está disponible. Retíralo del pedido para continuar.",
           };
         }
-        const draft = items.map((item) => ({
-          productId: item.productId,
-          productName: productMap.get(item.productId)!.name,
-          productPrice: Number(productMap.get(item.productId)!.price),
-          quantity: item.quantity,
-          notes: item.notes ?? "",
-        }));
+        const catalog = await findSaleModifiers(
+          input.companyId,
+          [...productMap.keys()],
+          tx,
+        );
+        const built = buildTableDraft({
+          items,
+          products: new Map(
+            products.map((product) => [
+              product.id,
+              {
+                id: product.id,
+                name: product.name,
+                price: new Prisma.Decimal(product.price),
+                isDish: product.productType === "DISH",
+                unit: product.unitType === "KG" ? "kg" : "unit",
+              },
+            ]),
+          ),
+          catalog,
+          stored,
+        });
+        if (!built.success) return built;
+        const draft = built.data;
         const updated = await tx.tableSession.updateMany({
           where: {
             id: session.id,

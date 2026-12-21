@@ -128,7 +128,7 @@ beforeEach(() => {
       company: { findUnique: mocks.company },
       cashShift: { findFirst: mocks.shift },
       customer: { create: mocks.customer },
-      product: { updateMany: mocks.stock },
+      product: { updateMany: mocks.stock, findMany: vi.fn().mockResolvedValue([]) },
       stockTransfer: { create: mocks.createStock },
       documentTaxDispatch: { create: mocks.dispatch },
     }),
@@ -175,16 +175,17 @@ test("waiter records a verified wallet payment without completing or freeing the
   });
   expect(mocks.updateOrder).toHaveBeenCalledWith(
     expect.objectContaining({
-      data: expect.objectContaining({
-        sellerId: user.id,
-        cashShiftId: input.cashShiftId,
-      }),
+      data: expect.objectContaining({ sellerId: user.id }),
     }),
   );
   expect(mocks.document.mock.calls[0][1].orderItems).toHaveLength(1);
   expect(mocks.updateOrder).toHaveBeenCalledWith(
     expect.objectContaining({
-      data: expect.objectContaining({ paymentStatus: "PAID" }),
+      data: expect.objectContaining({
+        paymentStatus: "PAID",
+        cashShiftId: input.cashShiftId,
+        paidAt: expect.any(Date),
+      }),
     }),
   );
   expect(mocks.updateSession).not.toHaveBeenCalled();

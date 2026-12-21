@@ -2,7 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { getDefaultRouteForRole } from "@/authorization/default-route";
 import { hasPermission } from "@/authorization/helpers";
-import type { UserRole, Resource, Action } from "@/authorization/types";
+import { getRoutePermission } from "@/authorization/route-permissions";
+import type { UserRole } from "@/authorization/types";
 
 export const config = {
   matcher: [
@@ -11,55 +12,6 @@ export const config = {
     "/dashboard/:path*",
   ],
 };
-
-type RoutePermission = { resource: Resource; action: Action };
-
-const routePermissions: Array<{ path: string; permission: RoutePermission }> = [
-  {
-    path: "/dashboard/orders/new",
-    permission: { resource: "orders", action: "create" },
-  },
-  {
-    path: "/dashboard/orders",
-    permission: { resource: "orders", action: "read" },
-  },
-  {
-    path: "/dashboard/products",
-    permission: { resource: "products", action: "create" },
-  },
-  {
-    path: "/dashboard/sales_reports",
-    permission: { resource: "reports", action: "read" },
-  },
-  {
-    path: "/dashboard/cash_shifts",
-    permission: { resource: "cash_shifts", action: "read" },
-  },
-  {
-    path: "/dashboard/stock_adjustments",
-    permission: { resource: "stock", action: "read" },
-  },
-  {
-    path: "/dashboard/settings",
-    permission: { resource: "company", action: "read" },
-  },
-];
-
-function getRoutePermission(pathname: string): RoutePermission | null {
-  // Check most specific routes first (longer paths first)
-  for (const route of routePermissions) {
-    if (pathname === route.path || pathname.startsWith(route.path + "/")) {
-      return route.permission;
-    }
-  }
-
-  // /dashboard exact path - only ADMIN (reports overview)
-  if (pathname === "/dashboard") {
-    return { resource: "reports", action: "read" };
-  }
-
-  return null;
-}
 
 export default async function proxy(req: NextRequest) {
   const url = req.nextUrl;

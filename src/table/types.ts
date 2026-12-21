@@ -1,3 +1,6 @@
+import type { ModifierSelectionInput } from "@/modifier/types";
+import type { OrderItemModifierSnapshot, PriceSource } from "@/order/types";
+
 export type TableSessionStatus =
   | "OPEN"
   | "BILL_REQUESTED"
@@ -9,6 +12,8 @@ export type RoundItem = {
   productId: string;
   quantity: number;
   notes?: string;
+  /** Elecciones del cliente; ausentes = sin modificadores. */
+  modifiers?: ModifierSelectionInput[];
 };
 export type TableOrderItem = {
   id: string;
@@ -18,6 +23,11 @@ export type TableOrderItem = {
   quantity: number;
   total: number;
   notes?: string | null;
+  /** `provided`: el precio lo fijó la integración y los costos no se muestran. */
+  priceSource?: PriceSource;
+  /** Copia de lo elegido al enviar la línea; vacía si no tiene modificadores. */
+  modifiers?: OrderItemModifierSnapshot[];
+  modifiersKey?: string;
   round: number;
 };
 
@@ -87,7 +97,7 @@ export type TableSession = {
   /** `Order.updatedAt`: versión para editar los datos de entrega. */
   orderVersion?: string;
   total?: number;
-  paymentStatus?: "PENDING" | "PAID";
+  paymentStatus?: "PENDING" | "PARTIAL" | "PAID";
   delivery?: SessionDelivery | null;
   currentRound: number;
   openedAt: Date;
@@ -111,7 +121,17 @@ export type TableDraftItem = {
   productName: string;
   productPrice: number;
   quantity: number;
-  notes?: string;
+  notes: string;
+  /** Huella de las opciones elegidas; "" sin modificadores. */
+  modifiersKey: string;
+  /** Copia de lo elegido, con el precio ya sumado a `productPrice`. */
+  modifiers: OrderItemModifierSnapshot[];
+  /** Elecciones tal como llegaron: con ellas se vuelve a valorar al enviar. */
+  selections: ModifierSelectionInput[];
+  /** Es un plato: sus líneas nunca se suman. Lo fija el producto, no la grilla. */
+  isDish?: boolean;
+  /** `kg` si el producto se vende por peso: la cantidad se edita en kilos. */
+  unit?: "unit" | "kg";
 };
 
 export type TableWithSession = Table & {

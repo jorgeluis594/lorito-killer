@@ -21,8 +21,25 @@ import { useOrderFormActions } from "@/new-order/order-form-provider";
 import KgCalculatorForm from "@/new-order/components/cart/kg-calculator-form";
 import ProductThumbnail from "@/new-order/components/product-thumbnail";
 import { cn, formatPrice, plus } from "@/lib/utils";
+import type { SaleModifiersState } from "@/modifier/use-sale-modifiers";
+import {
+  alwaysIncludedSelections,
+  modifiersForProduct,
+  priceSelection,
+  productEntry,
+} from "@/modifier/use-cases/sale-selector";
+import type { SaleLineInput } from "@/new-order/store";
 
-export default function ProductsSearcher() {
+type ProductsSearcherProps = {
+  saleModifiers: SaleModifiersState;
+  /** Abre el selector de modificadores; `afterAdd` corre cuando la línea se agrega. */
+  onOpenSelector: (product: Product, afterAdd: () => void) => void;
+};
+
+export default function ProductsSearcher({
+  saleModifiers,
+  onOpenSelector,
+}: ProductsSearcherProps) {
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("all");
   const [sortBy, setSortBy] = useState<SortKey>("name_asc");
@@ -37,6 +54,8 @@ export default function ProductsSearcher() {
       id: string;
       version: number;
       resetSearch: boolean;
+      /** Lo elegido: productos por peso con solo «Siempre incluido». */
+      line?: SaleLineInput;
     }>
   >([]);
   const weightSelection = pendingWeights[0];
@@ -92,6 +111,33 @@ export default function ProductsSearcher() {
   }
 
   function selectProduct(product: Product, resetSearch = true) {
+    const entry = productEntry(
+      saleModifiers.status,
+      saleModifiers.catalog,
+      product.id!,
+    );
+    // Con algo que elegir, o sin saber aún qué hay: el selector. Nunca se
+    // agrega sin los modificadores obligatorios.
+    if (entry === "selector" || entry === "wait") {
+      onOpenSelector(product, () => finishAdding(product, resetSearch));
+      return;
+    }
+
+    let line: SaleLineInput | undefined;
+    if (entry === "direct") {
+      const modifiers = modifiersForProduct(saleModifiers.catalog, product.id!);
+      const priced = priceSelection(
+        { id: product.id!, name: product.name, price: product.price },
+        modifiers,
+        alwaysIncludedSelections(modifiers),
+      );
+      if (!priced.success) {
+        onOpenSelector(product, () => finishAdding(product, resetSearch));
+        return;
+      }
+      line = { ...priced.data, notes: null };
+    }
+
     if (isSingleProduct(product) && product.unitType === "kg") {
       setPendingWeights((pending) => [
         ...pending,
@@ -100,11 +146,12 @@ export default function ProductsSearcher() {
           id: crypto.randomUUID(),
           version: requestVersion.current,
           resetSearch,
+          line,
         },
       ]);
       return;
     }
-    addProduct(product);
+    addProduct(product, undefined, line);
     finishAdding(product, resetSearch);
   }
 
@@ -336,11 +383,14 @@ export default function ProductsSearcher() {
             }
           }}
           defaultValue={1}
-          productPrice={kgProduct.price}
+          productPrice={weightSelection.line?.productPrice ?? kgProduct.price}
           productName={kgProduct.name}
           onSubmit={(kg) => {
-            const item = getOrderItemByProduct(kgProduct.id!);
-            if (item)
+            const item = weightSelection.line
+              ? undefined
+              : getOrderItemByProduct(kgProduct.id!);
+            if (weightSelection.line) addProduct(kgProduct, kg, weightSelection.line);
+            else if (item)
               updateOrderItem({ ...item, quantity: plus(item.quantity)(kg) });
             else addProduct(kgProduct, kg);
             setPendingWeights((pending) => pending.slice(1));

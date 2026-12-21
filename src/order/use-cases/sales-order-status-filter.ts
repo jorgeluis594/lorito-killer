@@ -13,13 +13,20 @@ const paidOrder: Prisma.OrderWhereInput = {
   OR: [{ paymentStatus: "PAID" }, { status: "COMPLETED" }],
 };
 
-// Fecha de la venta: la del cobro. Las órdenes sin pagos (históricas) caen en
-// la fecha de creación. En retail ambas coinciden.
+// Fecha de la venta: la del pago que salda (`paidAt`). Un pedido sin `paidAt`
+// (todo lo anterior a los pedidos por cobrar) conserva la regla de siempre: la
+// del cobro, o la creación si no tiene pagos. En retail ambas coinciden.
 export function saleDateFilter(range: SalesDateRange): Prisma.OrderWhereInput {
   return {
     OR: [
-      { payments: { some: { createdAt: range } } },
-      { payments: { none: {} }, createdAt: range },
+      { paidAt: range },
+      {
+        paidAt: null,
+        OR: [
+          { payments: { some: { createdAt: range } } },
+          { payments: { none: {} }, createdAt: range },
+        ],
+      },
     ],
   };
 }

@@ -5,6 +5,8 @@ import { KG_UNIT_TYPE, UNIT_UNIT_TYPE } from "@/product/types";
 
 const KitchenIdSchema = z.string().uuid().nullable().optional();
 
+const ModifierIdsSchema = z.array(z.string().min(1)).max(100).optional();
+
 const CompanyIdSchema = z
   .string()
   .trim()
@@ -47,6 +49,7 @@ export const SingleProductSchema = z.object({
   categories: z.array(CategorySchema),
   targetMovementProductId: z.string().optional(),
   targetMovementProductQuantity: z.coerce.number().positive().optional(),
+  modifierIds: ModifierIdsSchema,
   updatedAt: z.date().optional(),
   createdAt: z.date().optional(),
 });
@@ -80,6 +83,7 @@ export const PackageProductSchema = z.object({
     .optional(),
   categories: z.array(CategorySchema),
   productItems: z.array(ProductItemSchema),
+  modifierIds: ModifierIdsSchema,
   updatedAt: z.date().optional(),
   createdAt: z.date().optional(),
 });
@@ -104,6 +108,7 @@ export const ServiceProductSchema = z.object({
     .max(IMG_MAX_LIMIT, { message: "You can only add up to 5 images" })
     .optional(),
   categories: z.array(CategorySchema),
+  modifierIds: ModifierIdsSchema,
   updatedAt: z.date().optional(),
   createdAt: z.date().optional(),
 });

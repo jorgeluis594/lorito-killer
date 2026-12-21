@@ -67,6 +67,7 @@ model Product {
   stockTransfers             StockTransfer[]
   categories                 Category[]
   orderItems                 OrderItem[]
+  modifiers                  ProductModifier[]
 
   @@index([productType])
   @@index([kitchenId])
@@ -177,7 +178,7 @@ model CashShift {
 }
 
 model OrderItem {
-  id             String          @id @default(uuid())
+  id             String              @id @default(uuid())
   quantity       Decimal
   discountAmount Decimal
   discountType   DiscountType?
@@ -188,12 +189,19 @@ model OrderItem {
   orderId        String
   productPrice   Decimal
   notes          String?
-  product        Product         @relation(fields: [productId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifiersKey   String              @default("")
+  basePrice      Decimal?
+  priceSource    PriceSource         @default(CATALOG)
+  description    String?
+  externalRef    String?
+  product        Product             @relation(fields: [productId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  order          Order               @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   orderRoundItem OrderRoundItem?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  modifiers      OrderItemModifier[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
 
+  @@unique([orderId, externalRef])
   @@index([orderId, productId])
 }
 
@@ -210,6 +218,7 @@ enum OrderStatus {
 
 enum OrderPaymentStatus {
   PENDING
+  PARTIAL
   PAID
 }
 
@@ -257,14 +266,21 @@ model Order {
   payments           Payment[]
   documents          Document[]
   documentType       String?
+  externalRef        String?
+  clientRevisionRef  String?
+  clientRevision     Int?
+  revisedAt          DateTime?
+  paidAt             DateTime?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
   orderItems         OrderItem[]
   rounds             OrderRound[]
   delivery           Delivery?
 
+  @@unique([companyId, externalRef])
   @@index([companyId, sellerId])
   @@index([companyId, orderType, createdAt])
+  @@index([cashShiftId])
 }
 
 model Delivery {
@@ -331,6 +347,9 @@ model Document {
   taxDispatch        DocumentTaxDispatch?
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
+
+  @@index([orderId])
+  @@index([companyId, series, number])
 }
 
 model DocumentTaxDispatch {
@@ -407,6 +426,10 @@ model Company {
   subdomain             String?               @unique
   billingCredentials    Json?
   active                Boolean               @default(true)
+  modifiers             Modifier[]
+  modifierOptions       ModifierOption[]
+  productModifiers      ProductModifier[]
+  orderItemModifiers    OrderItemModifier[]
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 }
@@ -456,6 +479,7 @@ model User {
   orderRounds            OrderRound[]            @relation("OrderRoundResponsible")
   printJobs              PrintJob[]              @relation("PrintJobRequester")
   orderItemCancellations OrderItemCancellation[]
+  voidedPayments         Payment[]               @relation("PaymentVoidedBy")
   deliveriesCreated      Delivery[]              @relation("DeliveryCreatedBy")
   deliveriesDispatched   Delivery[]              @relation("DeliveryDispatchedBy")
   deliveriesDelivered    Delivery[]              @relation("DeliveryDeliveredBy")
@@ -656,16 +680,27 @@ enum PaymentMethod {
 }
 
 model Payment {
-  id          String        @id @default(uuid())
-  cashShiftId String
-  amount      Decimal
-  orderId     String
-  data        Json?
-  method      PaymentMethod
-  cashShift   CashShift     @relation(fields: [cashShiftId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  order       Order         @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  id           String        @id @default(uuid())
+  cashShiftId  String
+  amount       Decimal
+  orderId      String
+  data         Json?
+  method       PaymentMethod
+  collectionId String?
+  balanceAfter Decimal?
+  voidedAt     DateTime?
+  voidedById   String?
+  voidReason   String?       @db.VarChar(200)
+  cashShift    CashShift     @relation(fields: [cashShiftId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  voidedBy     User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  // En SQL de la migración: índice único parcial Payment_orderId_collectionId_method_key
+  // (orderId, collectionId, method) WHERE "collectionId" IS NOT NULL.
+
+  @@index([orderId])
+  @@index([cashShiftId])
 }
 
 enum LocalityLevel {
@@ -750,4 +785,84 @@ model TableSession {
   @@unique([tableId, current])
   @@index([companyId, status])
   @@index([tableId, status])
+}
+
+enum PriceSource {
+  CATALOG
+  PROVIDED
+}
+
+model Modifier {
+  id          String            @id @default(uuid())
+  companyId   String
+  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  name        String
+  minSelect   Int               @default(0)
+  maxSelect   Int?
+  active      Boolean           @default(true)
+  sortOrder   Int               @default(0)
+  externalRef String?
+  options     ModifierOption[]
+  products    ProductModifier[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  // En SQL de la migración: índice único parcial Modifier_companyId_lower_name_active_erp_key
+  // (companyId, lower(name)) WHERE "active" = true AND "externalRef" IS NULL.
+
+  @@unique([companyId, externalRef])
+  @@index([companyId, active])
+}
+
+model ModifierOption {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifierId  String
+  modifier    Modifier @relation(fields: [modifierId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  name        String
+  cost        Decimal  @default(0) @db.Decimal(10, 2)
+  implicit    Boolean  @default(false)
+  active      Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  externalRef String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  // En SQL de la migración: índice único parcial ModifierOption_one_active_implicit
+  // (modifierId) WHERE "implicit" = true AND "active" = true.
+
+  @@unique([modifierId, externalRef])
+  @@index([companyId, modifierId, active])
+}
+
+model ProductModifier {
+  productId  String
+  modifierId String
+  companyId  String
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  sortOrder  Int      @default(0)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifier   Modifier @relation(fields: [modifierId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([productId, modifierId])
+  @@index([modifierId])
+}
+
+model OrderItemModifier {
+  id                  String    @id @default(uuid())
+  companyId           String
+  company             Company   @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  orderItemId         String
+  orderItem           OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifierId          String?
+  optionId            String?
+  modifierName        String
+  optionName          String?
+  quantity            Int       @default(1)
+  cost                Decimal   @db.Decimal(10, 2)
+  modifierExternalRef String?
+  optionExternalRef   String?
+  sortOrder           Int       @default(0)
+
+  @@index([orderItemId])
+  @@index([companyId, optionId])
 }

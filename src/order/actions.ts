@@ -21,7 +21,6 @@ import {
 } from "@/document/db_repository";
 import type { Document } from "@/document/types";
 import { withinTransaction } from "@/lib/prisma";
-import calculateDiscount from "@/order/use-cases/calculate_discount";
 import { log } from "@/lib/log";
 import cancel from "@/order/use-cases/cancel";
 import {
@@ -29,11 +28,18 @@ import {
   enqueueDocumentTaxDispatch,
 } from "@/document/tax-dispatch-outbox";
 import { protectedAction } from "@/authorization/server";
+import { isManagedExternally } from "@/modifier/use-cases/managed";
+import { managedCancelMessage } from "@/order/use-cases/managed-cancel-message";
+import { readIntegrationEnv } from "@/integration/env";
 import prisma from "@/lib/prisma";
 import { isFeatureEnabled } from "@/feature-flags";
 import { resolveOrderSellerId } from "@/order/use-cases/resolve-order-seller-id";
-import { validatePayments } from "@/order/use-cases/split-payments";
-import { find as findOrder } from "@/order/db_repository";
+import {
+  find as findOrder,
+  findProductsForPricing,
+} from "@/order/db_repository";
+import { priceRetailOrder } from "@/order/use-cases/price-retail-order";
+import { findSaleModifiers } from "@/modifier/db_repository";
 import { findBillingDocumentFor } from "@/document/db_repository";
 import { canCancelOrder } from "@/order/use-cases/can-cancel-order";
 import { createNameOnlyCustomer } from "@/customer/db_repository";
@@ -110,23 +116,43 @@ export const create = protectedAction(
       return sellerResponse;
     }
 
-    const discountResponse = calculateDiscount(order);
-    if (!discountResponse.success) {
-      return { success: false, message: "Error generando descuento" };
+    // Antes de abrir la transacción: solo lee, y su verificación de precios no
+    // necesita ser atómica con las escrituras. Los importes del cliente solo se
+    // comparan; lo que se guarda lo dice el servidor.
+    const pricedResponse = await priceRetailOrder(order, {
+      findProducts: (productIds) =>
+        findProductsForPricing(user.companyId, productIds),
+      findSaleModifiers: (productIds) =>
+        findSaleModifiers(user.companyId, productIds),
+    });
+    if (!pricedResponse.success) {
+      const { productId, reason, ...failure } = pricedResponse;
+      if (failure.type === "PriceChanged") {
+        log.info("retail_price_changed", {
+          companyId: user.companyId,
+          userId: user.id,
+          lineCount: order.orderItems.length,
+          total: failure.total,
+          previousTotal: failure.previousTotal,
+        });
+      } else if (failure.type === "LineRejected") {
+        log.info("catalog_line_rejected", {
+          companyId: user.companyId,
+          productId,
+          lineIndex: failure.lineIndex,
+          reason,
+        });
+      }
+      return failure;
     }
-
-    const paymentsResponse = validatePayments(
-      discountResponse.data.total,
-      discountResponse.data.payments,
-    );
-    if (!paymentsResponse.success) return paymentsResponse;
+    const pricedOrder = pricedResponse.data;
 
     const orderToCreate: Order = {
-      ...discountResponse.data,
+      ...pricedOrder,
       cashShiftId: openCashShift.id,
       companyId: user.companyId,
       sellerId: sellerResponse.data,
-      payments: discountResponse.data.payments.map((payment) => ({
+      payments: pricedOrder.payments.map((payment) => ({
         ...payment,
         cashShiftId: openCashShift.id,
       })),
@@ -156,7 +182,7 @@ export const create = protectedAction(
       }
 
       revalidatePath("/api/orders");
-      const updateStockResponse = await updateStock(userId, order, {
+      const updateStockResponse = await updateStock(userId, pricedOrder, {
         findProduct,
         createStockTransfer,
         updateStock: UpdateStockFromStockTransfer,
@@ -231,6 +257,24 @@ export const cancelOrder = protectedAction(
       findOrder(orderId, user.companyId),
       findBillingDocumentFor(orderId, user.companyId),
     ]);
+
+    // Un pedido de la integración no se anula desde el ERP, tenga o no comprobante.
+    if (
+      orderResponse.success &&
+      isManagedExternally({ externalRef: orderResponse.data.externalRef })
+    ) {
+      log.warn("managed_edit_rejected", {
+        companyId: user.companyId,
+        userId: user.id,
+        entity: "order",
+        entityId: orderId,
+      });
+      return {
+        success: false,
+        type: "ManagedExternally",
+        message: managedCancelMessage(readIntegrationEnv().name),
+      };
+    }
 
     if (!orderResponse.success || !documentResponse.success) {
       return { success: false, message: "No se encontró la venta" };

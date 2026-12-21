@@ -213,6 +213,40 @@ const addDocumentData = (
   }
 };
 
+const MODIFIER_PREFIX = "· ";
+
+/** «   · Extra queso   + S/ 3.00»: el costo a la derecha, o en su renglón si no cabe. */
+const pushModifierLine = (
+  commands: PrintCommand[],
+  columns: number,
+  modifier: { text: string; cost: string | null },
+) => {
+  const indent = " ".repeat(ITEM_INDENT);
+  const width = columns - ITEM_INDENT - MODIFIER_PREFIX.length;
+  const [first = "", ...rest] = chunkText(modifier.text, width);
+  const lines = [
+    `${indent}${MODIFIER_PREFIX}${first}`,
+    ...rest.map((line) => `${indent}${" ".repeat(MODIFIER_PREFIX.length)}${line}`),
+  ];
+  const cost = modifier.cost ? clean(modifier.cost) : null;
+  const last = lines[lines.length - 1];
+
+  if (!cost) {
+    lines.forEach((line) => commands.push(text(line)));
+    return;
+  }
+  lines.slice(0, -1).forEach((line) => commands.push(text(line)));
+  if (last.length + 1 + cost.length <= columns) {
+    // `pushAmountLine` recorta el rótulo y perdería la sangría.
+    commands.push(
+      text(`${last}${" ".repeat(columns - last.length - cost.length)}${cost}`),
+    );
+  } else {
+    commands.push(text(last));
+    pushAmountLine(commands, columns, "", cost);
+  }
+};
+
 export const addItems = (
   commands: PrintCommand[],
   columns: number,
@@ -220,7 +254,13 @@ export const addItems = (
     order: {
       items: Pick<
         ReceiptPrintData["order"]["items"][number],
-        "name" | "quantity" | "unitPrice" | "netTotal" | "discountAmount"
+        | "name"
+        | "description"
+        | "modifiers"
+        | "quantity"
+        | "unitPrice"
+        | "netTotal"
+        | "discountAmount"
       >[];
     };
   },
@@ -243,6 +283,14 @@ export const addItems = (
     remainingLines.forEach((line) => {
       commands.push(text(`${" ".repeat(ITEM_INDENT)}${line}`));
     });
+
+    chunkText(item.description ?? "", columns - ITEM_INDENT).forEach((line) => {
+      commands.push(text(`${" ".repeat(ITEM_INDENT)}${line}`));
+    });
+
+    item.modifiers?.forEach((modifier) =>
+      pushModifierLine(commands, columns, modifier),
+    );
 
     pushAmountLine(
       commands,

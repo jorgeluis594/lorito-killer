@@ -10,6 +10,7 @@ export function canCancelOrder({
   documentStatus,
   orderCreatedAt,
   orderType,
+  managed = false,
   now = new Date(),
 }: {
   hasPermission: boolean;
@@ -17,10 +18,13 @@ export function canCancelOrder({
   documentStatus: DocumentStatus;
   orderCreatedAt: Date;
   orderType: Order["orderType"];
+  /** Pedido de una integración (`externalRef`): no se anula desde el ERP. */
+  managed?: boolean;
   now?: Date;
 }): boolean {
   return (
     hasPermission &&
+    !managed &&
     !isFulfillmentOrderType(orderType) &&
     orderStatus === "completed" &&
     documentStatus === "registered" &&

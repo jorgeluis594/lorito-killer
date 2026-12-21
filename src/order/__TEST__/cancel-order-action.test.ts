@@ -142,4 +142,44 @@ describe("cancelOrder", () => {
       "/dashboard/sales_reports",
     );
   });
+
+  test("rechaza anular un pedido gestionado por la integración", async () => {
+    vi.stubEnv("INTEGRATION_NAME", "Tienda Web");
+    try {
+      mocks.findOrder.mockResolvedValue({
+        success: true,
+        data: { ...order, externalRef: "ext-1", paymentStatus: "paid" },
+      });
+      await expect(cancelOrder("order-1", "Duplicada")).resolves.toEqual({
+        success: false,
+        type: "ManagedExternally",
+        message:
+          "Este pedido lo administra Tienda Web y no se puede anular desde el ERP",
+      });
+      expect(mocks.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("sin nombre de integración el mensaje dice una integración externa", async () => {
+    vi.stubEnv("INTEGRATION_NAME", "");
+    try {
+      // Un pedido gestionado sin comprobante también se rechaza con ese mensaje.
+      mocks.findOrder.mockResolvedValue({
+        success: true,
+        data: { ...order, externalRef: "ext-1" },
+      });
+      mocks.findDocument.mockResolvedValue({ success: false, message: "x" });
+      await expect(cancelOrder("order-1", "Duplicada")).resolves.toMatchObject({
+        success: false,
+        type: "ManagedExternally",
+        message:
+          "Este pedido lo administra una integración externa y no se puede anular desde el ERP",
+      });
+      expect(mocks.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

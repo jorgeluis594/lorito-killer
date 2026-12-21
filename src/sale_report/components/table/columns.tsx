@@ -25,6 +25,17 @@ const documentLabels: Record<DocumentType, string> = {
   ticket: "Nota de venta",
 };
 
+/** Fecha de venta: la del pago que salda solo en pedidos de la integración; las demás ventas, su emisión. */
+export const saleDateOf = (
+  document: Pick<
+    SalesReportDocument,
+    "dateOfIssue" | "orderExternalRef" | "orderPaidAt"
+  >,
+): Date =>
+  document.orderExternalRef && document.orderPaidAt
+    ? document.orderPaidAt
+    : document.dateOfIssue;
+
 export const columns: TableColumn<SalesReportDocument>[] = [
   {
     id: "correlative",
@@ -50,7 +61,7 @@ export const columns: TableColumn<SalesReportDocument>[] = [
     id: "dateOfIssue",
     header: "Emisión",
     cell: (document) =>
-      format(document.dateOfIssue, "dd/MM/yyyy", { locale: es }),
+      format(saleDateOf(document), "dd/MM/yyyy", { locale: es }),
     mobile: "description",
   },
   {

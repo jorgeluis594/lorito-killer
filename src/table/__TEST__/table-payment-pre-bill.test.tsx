@@ -111,3 +111,45 @@ test("a foreign ID card does not offer the lookup", () => {
   } as Partial<TablePaymentData>);
   expect(html).not.toContain("Buscar datos del documento");
 });
+
+test("la cuenta de la mesa muestra las sublíneas de modificadores y la descripción", () => {
+  const html = render({
+    items: [
+      {
+        id: "i1",
+        name: "Hamburguesa clásica",
+        description: "Para llevar",
+        quantity: 2,
+        total: 59,
+        modifiers: [
+          {
+            modifierId: "m1",
+            optionId: "o1",
+            modifierName: "Punto de cocción",
+            optionName: "Bien cocido",
+            quantity: 1,
+            cost: 0,
+            modifierExternalRef: null,
+            optionExternalRef: null,
+            sortOrder: 1,
+          },
+          {
+            modifierId: "m2",
+            optionId: null,
+            modifierName: "Extra queso",
+            optionName: null,
+            quantity: 2,
+            cost: 3,
+            modifierExternalRef: null,
+            optionExternalRef: null,
+            sortOrder: 2,
+          },
+        ],
+      },
+    ],
+  });
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\u00a0/g, " ").replace(/\s+/g, " ");
+  expect(text).toContain("Hamburguesa clásica Para llevar");
+  expect(text).toContain("· Punto de cocción: Bien cocido");
+  expect(text).toContain("· Extra queso ×2 + S/ 6.00");
+});

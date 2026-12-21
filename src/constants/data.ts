@@ -23,6 +23,14 @@ export const navItems: NavItem[] = [
     permission: { resource: "reports", action: "read" },
   },
   {
+    title: "Pedidos por cobrar",
+    href: "/dashboard/pending_orders",
+    icon: "billing",
+    label: "pedidos por cobrar",
+    permission: { resource: "payments", action: "create" },
+    visibleWhen: "collectibleOrders",
+  },
+  {
     title: "Caja chica",
     href: "/dashboard/cash_shifts",
     icon: "cashRegister",

@@ -1,4 +1,5 @@
 import { mapPrismaPaymentToPayment } from "@/order/db_repository";
+import { currentPaymentWhere } from "@/order/current-payments";
 import {
   BillingCredentials,
   Document,
@@ -70,7 +71,9 @@ const statusAttributesForPrismaDocument = (
   return { status: "registered" };
 };
 
-export const prismaDocumentToDocument = (prismaDocument: PrismaDocument): Document => {
+export const prismaDocumentToDocument = (
+  prismaDocument: PrismaDocument,
+): Document => {
   let document: Document;
   if (prismaDocument.documentType == "TICKET") {
     document = {
@@ -399,7 +402,9 @@ export const getMany = async ({
           paymentStatus: true,
           orderType: true,
           createdAt: true,
-          payments: true,
+          externalRef: true,
+          paidAt: true,
+          payments: { where: currentPaymentWhere },
         },
       },
     },
@@ -437,6 +442,8 @@ export const getMany = async ({
         ...document,
         orderStatus: prismaDocument.order.status.toLowerCase() as Status,
         orderCreatedAt: prismaDocument.order.createdAt,
+        orderExternalRef: prismaDocument.order.externalRef,
+        orderPaidAt: prismaDocument.order.paidAt,
         orderType: prismaDocument.order.orderType,
         paymentStatus:
           prismaDocument.order.paymentStatus.toLowerCase() as PaymentStatus,

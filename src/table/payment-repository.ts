@@ -2,22 +2,20 @@ import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import type { response } from "@/lib/types";
 import type { AuthorizedUser } from "@/authorization/server";
-import type { Payment, Order } from "@/order/types";
+import type { Order, OrderItemModifierSnapshot } from "@/order/types";
+import { groupDisplayLines } from "@/order/use-cases/group-display-lines";
 import { mapReceiptPrintOrderItem } from "@/order/db_repository";
-import { validatePayments } from "@/order/use-cases/split-payments";
-import { walletPaymentDetailsSchema } from "@/order/wallet-payment";
-import { buildAndPersistDocument } from "@/document/use_cases/build-and-persist-document";
 import {
-  createDocument,
-  getLatestDocumentNumber,
-} from "@/document/db_repository";
+  buildPayments,
+  paymentRecordData,
+  toPrismaPaymentMethod,
+} from "@/order/use-cases/build-payments";
+import { settleOrder } from "@/order/settle-order-repository";
 import type { BillingCredentials } from "@/document/types";
-import { generateOrderStocksTransfers } from "@/stock-transfer/use-cases/generate-order-stock-transfer";
 import {
   describeServiceOrder,
   toServiceOrderIdentity,
 } from "@/delivery/use-cases/describe-service-order";
-import { find as findProduct } from "@/product/db_repository";
 import type { TablePaymentInput, TableReceiptInput } from "./payment-schema";
 
 const include = {
@@ -28,7 +26,15 @@ const include = {
       customer: true,
       payments: true,
       documents: true,
-      orderItems: { include: { product: true } },
+      orderItems: {
+        include: {
+          product: true,
+          modifiers: {
+            orderBy: [{ sortOrder: "asc" }, { modifierName: "asc" }],
+          },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      },
     },
   },
 } satisfies Prisma.TableSessionInclude;
@@ -62,14 +68,70 @@ export type TablePaymentData = {
   items: {
     id: string;
     name: string;
+    description: string | null;
     quantity: number;
     total: number;
+    modifiers: OrderItemModifierSnapshot[];
   }[];
   receipt: TableReceiptInput;
   cashShift: { id: string; name: string } | null;
   documents: ("ticket" | "receipt" | "invoice")[];
   result: TablePaymentResult | null;
 };
+
+type AccountItem = Session["order"] extends infer O
+  ? O extends { orderItems: (infer I)[] }
+    ? I
+    : never
+  : never;
+
+/**
+ * Líneas de la cuenta: «el pedido las suma». Las líneas iguales de rondas
+ * distintas (mismo producto, huella, precios y costos) se muestran en una con
+ * la cantidad y el importe sumados; los platos no se agrupan.
+ */
+function accountItems(items: AccountItem[]): TablePaymentData["items"] {
+  const lines = items.map((item) => ({
+    id: item.id,
+    productId: item.productId,
+    name: item.product.name,
+    quantity: item.quantity.toNumber(),
+    productPrice: item.productPrice.toNumber(),
+    basePrice: item.basePrice?.toNumber() ?? null,
+    priceSource: item.priceSource.toLowerCase() as "catalog" | "provided",
+    modifiersKey: item.modifiersKey,
+    modifiers: item.modifiers.map(
+      (m): OrderItemModifierSnapshot => ({
+        modifierId: m.modifierId,
+        optionId: m.optionId,
+        modifierName: m.modifierName,
+        optionName: m.optionName,
+        quantity: m.quantity,
+        cost: m.cost.toNumber(),
+        modifierExternalRef: m.modifierExternalRef,
+        optionExternalRef: m.optionExternalRef,
+        sortOrder: m.sortOrder,
+      }),
+    ),
+    externalRef: item.externalRef,
+    description: item.description,
+    discountAmount: item.discountAmount.toNumber(),
+    netTotal: item.netTotal.toNumber(),
+    total: item.total.toNumber(),
+    createdAt: item.createdAt,
+    isDish: item.product.productType === "DISH",
+  }));
+  return groupDisplayLines(lines, { isDish: (line) => line.isDish }).map(
+    (line) => ({
+      id: line.id,
+      name: line.name,
+      description: line.description,
+      quantity: line.quantity,
+      total: line.total,
+      modifiers: [...line.modifiers],
+    }),
+  );
+}
 
 function paidResult(session: Session): TablePaymentResult | null {
   const order = session.order;
@@ -171,14 +233,7 @@ export async function getTablePaymentData(
       total: Number(order.total),
       status: session.status,
       draftCount: Array.isArray(session.draft) ? session.draft.length : 0,
-      items: order.orderItems
-        .filter((item) => item.quantity.gt(0))
-        .map((item) => ({
-          id: item.id,
-          name: item.product.name,
-          quantity: Number(item.quantity),
-          total: Number(item.total),
-        })),
+      items: accountItems(order.orderItems),
       receipt: {
         documentType:
           order.documentType === "invoice" || order.documentType === "receipt"
@@ -364,48 +419,19 @@ export async function payTable(
             "La caja receptora cambió. Revisa la cuenta antes de confirmar.",
           );
         await tx.$queryRaw`SELECT id FROM "CashShift" WHERE id = ${shift.id} AND status = 'OPEN' FOR UPDATE`;
-        const amounts =
-          input.method === "combine"
-            ? input.contributions
-            : { [input.method]: Number(order.total) };
-        if (!amounts) return reject("Ingresa los importes del pago combinado.");
-        const payments: Payment[] = [];
-        for (const [method, amount] of Object.entries(amounts)) {
-          if (!amount) continue;
-          const base = { amount, cashShiftId: shift.id };
-          if (method === "cash") {
-            const received =
-              input.method === "combine"
-                ? input.cashReceived ?? amount
-                : input.cashReceived;
-            if (!canCollectCash || received === undefined || received < amount)
-              return reject(
-                "El efectivo recibido debe cubrir el aporte en efectivo.",
-              );
-            payments.push({
-              ...base,
-              method: "cash",
-              received_amount: received,
-              change: new Prisma.Decimal(received).minus(amount).toNumber(),
-            });
-          } else if (method === "wallet") {
-            const details = canCollectCash
-              ? walletPaymentDetailsSchema.safeParse(input.wallet)
-              : null;
-            if (details && !details.success)
-              return reject(details.error.issues[0].message);
-            payments.push({
-              ...base,
-              method: "wallet",
-              ...(details?.success ? details.data : {}),
-            });
-          } else if (method === "debit_card" || method === "credit_card")
-            payments.push({ ...base, method });
-        }
-        const validation = validatePayments(Number(order.total), payments);
-        if (!validation.success) return reject(validation.message);
-        if (input.method === "combine" && payments.length < 2)
-          return reject("El pago combinado requiere al menos dos medios.");
+        const built = buildPayments(
+          {
+            method: input.method,
+            cashShiftId: shift.id,
+            cashReceived: input.cashReceived,
+            contributions: input.contributions,
+            wallet: input.wallet,
+          },
+          Number(order.total),
+          canCollectCash,
+        );
+        if (!built.success) return reject(built.message);
+        const payments = built.data;
         const domainOrder: Order = {
           id: order.id,
           companyId: user.companyId,
@@ -422,95 +448,46 @@ export async function payTable(
           payments,
           orderItems: items.map(mapReceiptPrintOrderItem),
         };
-        const transfers = await generateOrderStocksTransfers(
-          user.id,
-          domainOrder,
-          (id) => findProduct(id, user.companyId, tx),
-        );
-        if (!transfers.success)
-          return reject("No se pudo verificar el stock de los productos.");
-        for (const transfer of transfers.data) {
-          const updated = await tx.product.updateMany({
-            where: {
-              id: transfer.productId,
-              companyId: user.companyId,
-              stock: { gte: -transfer.value },
-            },
-            data: { stock: { increment: transfer.value } },
-          });
-          if (updated.count !== 1)
-            return reject(
-              `Stock insuficiente: ${transfer.productName}. Solicita una revisión en caja.`,
-            );
-          await tx.stockTransfer.create({
-            data: {
-              userId: user.id,
-              companyId: user.companyId,
-              productId: transfer.productId,
-              value: transfer.value,
-              type: "ORDER",
-              status: "EXECUTED",
-              data: { orderItemId: transfer.orderItemId },
-            },
-          });
-        }
         await tx.order.update({
           where: { id: order.id },
-          data: {
-            paymentStatus: "PAID",
-            cashShiftId: shift.id,
-            sellerId: user.id,
-            customerId,
-            documentType: receipt.documentType,
-          },
+          data: { sellerId: user.id, customerId },
         });
-        for (const payment of payments) {
-          const data = {
-            confirmedById: user.id,
-            source: session.tableId
-              ? "table"
-              : order.delivery
-                ? "delivery"
-                : "takeaway",
-            ...(payment.method === "cash"
-              ? {
-                  received_amount: payment.received_amount,
-                  change: payment.change,
-                }
-              : payment.method === "wallet"
-                ? {
-                    name: payment.name ?? null,
-                    operationCode: payment.operationCode ?? null,
-                  }
-                : {}),
-          };
+        const settled = await settleOrder(tx, {
+          user,
+          order: domainOrder,
+          receipt,
+          documentCustomerId: customerId,
+          shiftId: shift.id,
+          config,
+        });
+        if (!settled.success) {
+          if (settled.reason === "stock")
+            return reject(
+              `Stock insuficiente: ${settled.productName}. Solicita una revisión en caja.`,
+            );
+          if (settled.reason === "stock_unverifiable")
+            return reject(settled.message);
+          return reject(
+            "No se pudo generar el comprobante. El pago no fue registrado.",
+          );
+        }
+        const source = session.tableId
+          ? "table"
+          : order.delivery
+            ? "delivery"
+            : "takeaway";
+        for (const payment of payments)
           await tx.payment.create({
             data: {
               orderId: order.id,
               cashShiftId: shift.id,
               amount: payment.amount,
-              method:
-                payment.method.toUpperCase() as Prisma.PaymentCreateInput["method"],
-              data,
+              method: toPrismaPaymentMethod(payment.method),
+              data: paymentRecordData(payment, {
+                confirmedById: user.id,
+                source,
+              }),
             },
-          });
-        }
-        const document = await buildAndPersistDocument(
-          {
-            createDocument: (doc) => createDocument(doc, tx),
-            getLastDocumentNumber: (id, series) =>
-              getLatestDocumentNumber(id, series, tx),
-          },
-          domainOrder,
-          config,
-        );
-        if (!document.success)
-          return reject(
-            "No se pudo generar el comprobante. El pago no fue registrado.",
-          );
-        if (receipt.documentType !== "ticket")
-          await tx.documentTaxDispatch.create({
-            data: { documentId: document.data.id, companyId: user.companyId },
           });
         // Entregado y cobrado: el delivery termina, como una mesa liberada.
         if (order.delivery?.status === "DELIVERED")
@@ -520,7 +497,7 @@ export async function payTable(
           data: {
             state: "paid",
             orderId: order.id,
-            documentId: document.data.id,
+            documentId: settled.document.id,
             documentType: receipt.documentType,
             total: Number(order.total),
             method: input.method,

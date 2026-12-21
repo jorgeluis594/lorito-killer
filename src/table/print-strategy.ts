@@ -1,3 +1,4 @@
+import { buildDocumentLines } from "@/document/document-lines";
 import prisma from "@/lib/prisma";
 import { shortLocalizeDate } from "@/lib/utils";
 import type { PrintJobStrategy } from "@/printing/jobs/types";
@@ -20,6 +21,9 @@ export type PreBillSnapshot = {
   printedAt: string;
   items: {
     name: string;
+    /** Ausentes en precuentas guardadas antes de los modificadores. */
+    description?: string | null;
+    modifiers?: { text: string; cost: string | null }[];
     quantity: number;
     unitPrice: number;
     netTotal: number;
@@ -91,11 +95,23 @@ export const preBillPrintStrategy: PrintJobStrategy<PreBillSnapshot> = {
               where: { quantity: { gt: 0 } },
               orderBy: { createdAt: "asc" },
               select: {
+                id: true,
+                productId: true,
                 quantity: true,
                 productPrice: true,
+                basePrice: true,
+                priceSource: true,
+                modifiersKey: true,
+                externalRef: true,
+                description: true,
                 netTotal: true,
                 discountAmount: true,
-                product: { select: { name: true } },
+                total: true,
+                createdAt: true,
+                product: { select: { name: true, productType: true } },
+                modifiers: {
+                  orderBy: [{ sortOrder: "asc" }, { modifierName: "asc" }],
+                },
               },
             },
           },
@@ -110,12 +126,45 @@ export const preBillPrintStrategy: PrintJobStrategy<PreBillSnapshot> = {
       waiterName: waiter.name || waiter.email,
       guestCount: session.guestCount,
       printedAt: new Date().toISOString(),
-      items: order.orderItems.map((item) => ({
-        name: item.product.name,
-        quantity: Number(item.quantity),
-        unitPrice: Number(item.productPrice),
-        netTotal: Number(item.netTotal),
-        discountAmount: Number(item.discountAmount),
+      // Las mismas líneas que el ticket: un ítem por grupo, con sublíneas.
+      items: buildDocumentLines({
+        orderItems: order.orderItems.map((item) => ({
+          id: item.id,
+          productId: item.productId,
+          productName: item.product.name,
+          productPrice: Number(item.productPrice),
+          quantity: Number(item.quantity),
+          unitType: "unit" as const,
+          basePrice: item.basePrice === null ? null : Number(item.basePrice),
+          priceSource: item.priceSource === "PROVIDED" ? "provided" : "catalog",
+          modifiersKey: item.modifiersKey,
+          externalRef: item.externalRef,
+          description: item.description,
+          isDish: item.product.productType === "DISH",
+          modifiers: item.modifiers.map((modifier) => ({
+            modifierId: modifier.modifierId,
+            optionId: modifier.optionId,
+            modifierName: modifier.modifierName,
+            optionName: modifier.optionName,
+            quantity: modifier.quantity,
+            cost: Number(modifier.cost),
+            modifierExternalRef: modifier.modifierExternalRef,
+            optionExternalRef: modifier.optionExternalRef,
+            sortOrder: modifier.sortOrder,
+          })),
+          netTotal: Number(item.netTotal),
+          discountAmount: Number(item.discountAmount),
+          total: Number(item.total),
+          createdAt: item.createdAt,
+        })),
+      }).map((line) => ({
+        name: line.name,
+        description: line.description,
+        modifiers: line.modifiers,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        netTotal: line.netTotal,
+        discountAmount: line.discountAmount,
       })),
       subtotal: Number(order.netTotal),
       discountAmount: Number(order.discountAmount),

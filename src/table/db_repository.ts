@@ -66,8 +66,27 @@ type PrismaSessionResult = {
       total: { toNumber(): number } | number;
       notes: string | null;
       product: { name: string };
+      priceSource?: string;
+      modifiersKey?: string;
+      modifiers?: Array<{
+        modifierId: string | null;
+        optionId: string | null;
+        modifierName: string;
+        optionName: string | null;
+        quantity: number;
+        cost: { toNumber(): number } | number;
+        modifierExternalRef: string | null;
+        optionExternalRef: string | null;
+        sortOrder: number;
+      }>;
     }>;
   } | null;
+};
+
+/** Nombre del producto y la copia de lo elegido, en el orden de la línea (una sola consulta con la sesión). */
+const ORDER_ITEM_READ = {
+  product: { select: { name: true } },
+  modifiers: { orderBy: [{ sortOrder: "asc" as const }, { id: "asc" as const }] },
 };
 
 type PrismaZoneResult = {
@@ -118,8 +137,18 @@ function mapPrismaSession(s: PrismaSessionResult): TableSession {
     rounds.length > 0 ? Math.max(...rounds.map((round) => round.number)) : 0;
 
   return {
+    // Un borrador viejo no trae huella, copia ni elecciones: se lee como sin modificadores.
     draft: Array.isArray(s.draft)
-      ? (s.draft as import("./types").TableDraftItem[])
+      ? (s.draft as Array<Partial<import("./types").TableDraftItem>>).map(
+          (item) =>
+            ({
+              ...item,
+              notes: item.notes ?? "",
+              modifiersKey: item.modifiersKey ?? "",
+              modifiers: item.modifiers ?? [],
+              selections: item.selections ?? [],
+            }) as import("./types").TableDraftItem,
+        )
       : [],
     draftRevision: s.draftRevision ?? 0,
     id: s.id,
@@ -160,6 +189,22 @@ function mapPrismaSession(s: PrismaSessionResult): TableSession {
               quantity: Number(item.quantity),
               total: Number(item.total),
               notes: item.notes,
+              priceSource: (item.priceSource ?? "CATALOG").toLowerCase() as
+                | "catalog"
+                | "provided",
+              modifiersKey: item.modifiersKey ?? "",
+              // Solo los campos de la copia: nada de ids de fila ni de empresa.
+              modifiers: (item.modifiers ?? []).map((modifier) => ({
+                modifierId: modifier.modifierId,
+                optionId: modifier.optionId,
+                modifierName: modifier.modifierName,
+                optionName: modifier.optionName,
+                quantity: modifier.quantity,
+                cost: Number(modifier.cost),
+                modifierExternalRef: modifier.modifierExternalRef,
+                optionExternalRef: modifier.optionExternalRef,
+                sortOrder: modifier.sortOrder,
+              })),
               round: roundByOrderItem.get(item.id) ?? 0,
             })),
         }
@@ -447,7 +492,7 @@ export async function findTables(
                 },
                 orderItems: {
                   include: {
-                    product: { select: { name: true } },
+                    ...ORDER_ITEM_READ,
                   },
                   orderBy: { createdAt: "asc" },
                 },
@@ -498,6 +543,7 @@ export async function findTable(
                 orderItems: {
                   include: {
                     product: { include: { photos: true } },
+                    modifiers: ORDER_ITEM_READ.modifiers,
                   },
                   orderBy: { createdAt: "asc" },
                 },
@@ -758,7 +804,7 @@ export async function updateSessionStatus(
             },
             orderItems: {
               include: {
-                product: { select: { name: true } },
+                ...ORDER_ITEM_READ,
               },
             },
           },
@@ -806,7 +852,7 @@ export async function updateSessionWaiter(
             },
             orderItems: {
               include: {
-                product: { select: { name: true } },
+                ...ORDER_ITEM_READ,
               },
             },
           },
@@ -898,7 +944,7 @@ const serviceSessionInclude = {
         orderBy: { number: "asc" },
       },
       orderItems: {
-        include: { product: { select: { name: true } } },
+        include: { ...ORDER_ITEM_READ },
         orderBy: { createdAt: "asc" },
       },
     },

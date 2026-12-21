@@ -11,6 +11,12 @@ import {
 import { createKitchenTickets } from "@/kitchen/use-cases/create-kitchen-tickets";
 import type { KitchenTicketContentInput } from "@/printing/create-kitchen-ticket-content";
 import { createPrintJob } from "@/printing/jobs/db_repository";
+import { findSaleModifiers } from "@/modifier/db_repository";
+import {
+  isManagedExternally,
+  managedMessage,
+} from "@/modifier/use-cases/managed";
+import { readIntegrationEnv } from "@/integration/env";
 import { sendRound } from "./use-cases/send-round";
 import type { OrderRoundView, RoundLineInput, SendRoundResult } from "./types";
 import {
@@ -389,6 +395,13 @@ export async function submitOrderRound(
 
         await db.$queryRaw`SELECT id FROM "Order" WHERE id = ${session.order.id} FOR UPDATE`;
         const order = session.order;
+        // Las líneas de un pedido gestionado las escribe solo la integración.
+        if (isManagedExternally(order))
+          return {
+            success: false,
+            type: "ManagedExternally",
+            message: managedMessage(readIntegrationEnv().name),
+          };
         const hash = requestHash(input.items);
 
         return sendRound(
@@ -431,6 +444,8 @@ export async function submitOrderRound(
                   kitchenId: product.kitchenId,
                 }));
             },
+            findSaleModifiers: (productIds) =>
+              findSaleModifiers(input.companyId, productIds, db),
             persist: async (lines) => {
               if (
                 session.status !== "OPEN" ||
@@ -480,11 +495,26 @@ export async function submitOrderRound(
                     orderId: order.id,
                     productId: line.productId,
                     productPrice: line.productPrice,
+                    basePrice: line.basePrice,
+                    priceSource: "CATALOG",
+                    modifiersKey: line.modifiersKey,
                     quantity: line.quantity,
                     notes: line.notes,
                     discountAmount: 0,
                     netTotal: amount,
                     total: amount,
+                    ...(line.modifiers.length
+                      ? {
+                          modifiers: {
+                            createMany: {
+                              data: line.modifiers.map((modifier) => ({
+                                ...modifier,
+                                companyId: input.companyId,
+                              })),
+                            },
+                          },
+                        }
+                      : {}),
                   },
                 });
                 await db.orderRoundItem.create({
@@ -562,6 +592,11 @@ export async function submitOrderRound(
                         productName: line.productName,
                         quantity: line.quantity,
                         notes: line.notes,
+                        modifiers: line.modifiers.map((modifier) => ({
+                          modifierName: modifier.modifierName,
+                          optionName: modifier.optionName,
+                          quantity: modifier.quantity,
+                        })),
                       })),
                   };
                   const job = await createPrintJob(db, {
