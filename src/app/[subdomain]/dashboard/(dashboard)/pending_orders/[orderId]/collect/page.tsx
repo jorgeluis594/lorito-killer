@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthorizedUser, requirePermission } from "@/authorization/server";
 import { getDefaultRouteForRole } from "@/authorization/default-route";
@@ -16,7 +15,6 @@ import {
   pendingOrdersHref,
   readCollectOrigin,
 } from "@/order/components/pending-orders/links";
-import { Button } from "@/shared/components/ui/button";
 
 export default async function CollectOrderPage({
   params,
@@ -43,22 +41,15 @@ export default async function CollectOrderPage({
     getCompany(user.companyId),
   ]);
 
-  if (!order.success)
-    return (
-      <main className="mx-auto flex max-w-lg flex-col gap-4 p-6">
-        <h1 className="text-xl font-bold">Este pedido no está por cobrar</h1>
-        <p role="alert">{order.message}</p>
-        <Button asChild variant="outline" className="self-start">
-          <Link href={pendingOrdersHref(query)}>Volver a Pedidos por cobrar</Link>
-        </Button>
-      </main>
-    );
-
   const billing = company.success && company.data.isBillingActivated;
   return (
     <CollectionScreenContainer
-      key={order.data.id}
-      initialView={order.data}
+      key={orderId}
+      initialView={order.success ? order.data : null}
+      unavailable={{
+        message: order.success ? "" : order.message,
+        backHref: pendingOrdersHref(query),
+      }}
       origin={origin}
       listQuery={query}
       documents={billing ? ["ticket", "receipt", "invoice"] : ["ticket"]}

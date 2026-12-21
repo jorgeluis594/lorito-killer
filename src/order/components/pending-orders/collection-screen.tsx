@@ -120,7 +120,7 @@ export function CollectionScreen({
   const [step, setStep] = useState<"review" | "payment">("review");
   const [amountText, setAmountText] = useState(
     initialAmount ??
-      (initialView.state === "zero_balance" ? "" : String(initialView.balance)),
+      (initialView.state === "zero_balance" ? "" : initialView.balance.toFixed(2)),
   );
   const prefill = customerPrefill(initialView);
   const receiptForm = useReceiptForm(
@@ -176,7 +176,7 @@ export function CollectionScreen({
   const previousState = useRef(view.state);
   useEffect(() => {
     if (previousState.current === "zero_balance" && view.state !== "zero_balance")
-      setAmountText(String(view.balance));
+      setAmountText(view.balance.toFixed(2));
     previousState.current = view.state;
   }, [view.state, view.balance]);
 
@@ -447,7 +447,7 @@ export function CollectionScreen({
                 tabIndex={-1}
                 className="text-lg font-bold"
               >
-                {emit ? "Comprobante" : "Pago"}
+                {emit ? "Emitir comprobante" : "Pago"}
               </h2>
               {twoStep ? (
                 <Button
@@ -510,13 +510,13 @@ export function CollectionScreen({
                 >
                   {note}
                 </p>
-                {feedback?.useBalance !== undefined ? (
+                {feedback && feedback.useBalance !== undefined ? (
                   <Button
                     type="button"
                     variant="outline"
                     className="self-start"
                     onClick={() => {
-                      setAmountText(String(feedback.useBalance));
+                      setAmountText((feedback.useBalance ?? 0).toFixed(2));
                       setAmountError("");
                       setFeedback({ ...feedback, useBalance: undefined });
                     }}

@@ -29,7 +29,7 @@ export function PendingOrdersSummary({
               line.id === "overpaid" && "text-destructive",
             )}
           >
-            {line.text}
+            {line.text.replace(/S\/ /g, "S/\u00a0")}
           </p>
           {line.hint ? (
             <p className="text-xs text-muted-foreground">{line.hint}</p>
