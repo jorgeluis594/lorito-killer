@@ -572,11 +572,23 @@ export function CollectionScreen({
               </p>
             )}
 
-            {message || feedback ? (
+            {message || feedback || uncertain ? (
               <div role="alert" className="flex flex-col items-start gap-3">
-                <p className="text-sm text-destructive">
-                  {feedback?.message ?? message}
-                </p>
+                {feedback ? (
+                  <p className="text-sm text-destructive">{feedback.message}</p>
+                ) : null}
+                {uncertain ? (
+                  <p className="text-sm text-destructive">
+                    {uncertain.kind === "emit"
+                      ? UNCERTAIN_EMIT_MESSAGE
+                      : UNCERTAIN_COLLECT_MESSAGE}
+                  </p>
+                ) : null}
+                {message &&
+                message !== UNCERTAIN_EMIT_MESSAGE &&
+                message !== UNCERTAIN_COLLECT_MESSAGE ? (
+                  <p className="text-sm text-destructive">{message}</p>
+                ) : null}
                 {feedback?.openCashShiftLink ? (
                   <Link href="/dashboard/cash_shifts" className="text-sm underline">
                     Ir a Caja chica

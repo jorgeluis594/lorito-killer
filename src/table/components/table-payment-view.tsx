@@ -44,7 +44,11 @@ import {
   paymentNeeds,
   usePaymentMethodForm,
   useReceiptForm,
+  type LookupDocument,
 } from "@/order/components/payment-method-fields";
+// La acción se resuelve al buscar, no al renderizar.
+const lookupCustomer: LookupDocument = (input) =>
+  lookupCustomerDocumentAction(input);
 const channelOf = (kind: TablePaymentData["kind"]): ServiceChannel =>
   kind === "table" ? "TABLE" : kind === "delivery" ? "DELIVERY" : "TAKE_AWAY";
 
@@ -60,10 +64,7 @@ export function TablePaymentView({
     ? `/dashboard/tables/${data.tableId}/order`
     : `/dashboard/tables/delivery/${data.sessionId}/order`;
   const [step, setStep] = useState<"review" | "payment">("review");
-  const receiptForm = useReceiptForm(
-    initialData.receipt,
-    lookupCustomerDocumentAction,
-  );
+  const receiptForm = useReceiptForm(initialData.receipt, lookupCustomer);
   const { receipt, reset: resetReceipt } = receiptForm;
   const paymentForm = usePaymentMethodForm();
   const { method, setMethod } = paymentForm;
