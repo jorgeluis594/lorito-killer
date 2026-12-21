@@ -110,6 +110,10 @@ export type SalesReportDocument = Document & {
   orderStatus: Status;
   paymentStatus: PaymentStatus;
   orderCreatedAt: Date;
+  /** Pedido de una integración: no se anula desde el ERP. */
+  orderExternalRef: string | null;
+  /** Fecha del pago que salda el pedido; solo la usan los pedidos con `externalRef`. */
+  orderPaidAt: Date | null;
   orderType: "RETAIL" | "DINE_IN" | "TAKE_AWAY" | "DELIVERY";
 };
 

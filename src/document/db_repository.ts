@@ -402,6 +402,8 @@ export const getMany = async ({
           paymentStatus: true,
           orderType: true,
           createdAt: true,
+          externalRef: true,
+          paidAt: true,
           payments: { where: currentPaymentWhere },
         },
       },
@@ -440,6 +442,8 @@ export const getMany = async ({
         ...document,
         orderStatus: prismaDocument.order.status.toLowerCase() as Status,
         orderCreatedAt: prismaDocument.order.createdAt,
+        orderExternalRef: prismaDocument.order.externalRef,
+        orderPaidAt: prismaDocument.order.paidAt,
         orderType: prismaDocument.order.orderType,
         paymentStatus:
           prismaDocument.order.paymentStatus.toLowerCase() as PaymentStatus,

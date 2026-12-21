@@ -32,6 +32,7 @@ describe("canCancelOrder", () => {
       name: "when the document is cancelled",
       values: { documentStatus: "cancelled" },
     },
+    { name: "for an order managed by an integration", values: { managed: true } },
     { name: "for take away orders", values: { orderType: "TAKE_AWAY" } },
     { name: "for delivery orders", values: { orderType: "DELIVERY" } },
     {

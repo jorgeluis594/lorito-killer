@@ -141,11 +141,24 @@ async function loadUserNames(ids: string[]): Promise<Map<string, string>> {
   return new Map(users.map((u) => [u.id, u.name ?? ""]));
 }
 
+/** Ids de las cajas ya cerradas entre las de los pagos recibidos. */
+async function loadClosedShiftIds(shiftIds: string[]): Promise<Set<string>> {
+  const unique = [...new Set(shiftIds)];
+  if (!unique.length) return new Set();
+  const shifts = await prisma().cashShift.findMany({
+    where: { id: { in: unique }, status: "CLOSED" },
+    select: { id: true },
+  });
+  return new Set(shifts.map((s) => s.id));
+}
+
 const withPaymentNames = (
   payment: Payment,
   names: Map<string, string>,
+  closedShiftIds: Set<string>,
 ): Payment => ({
   ...payment,
+  shiftClosed: closedShiftIds.has(payment.cashShiftId),
   ...(payment.collectedById && names.has(payment.collectedById)
     ? { collectedByName: names.get(payment.collectedById) }
     : {}),
@@ -158,13 +171,14 @@ const withPaymentNames = (
 async function enrichOrderDetail(order: Order): Promise<Order> {
   const itemIds = order.orderItems.map((item) => item.id);
   const allPayments = [...order.payments, ...(order.voidedPayments ?? [])];
-  const [modifiers, names] = await Promise.all([
+  const [modifiers, names, closedShiftIds] = await Promise.all([
     loadItemModifiers(itemIds),
     loadUserNames(
       allPayments
         .flatMap((p) => [p.collectedById, p.voidedById])
         .filter((id): id is string => !!id),
     ),
+    loadClosedShiftIds(allPayments.map((p) => p.cashShiftId)),
   ]);
   return {
     ...order,
@@ -172,9 +186,11 @@ async function enrichOrderDetail(order: Order): Promise<Order> {
       ...item,
       modifiers: modifiers.get(item.id) ?? [],
     })),
-    payments: order.payments.map((p) => withPaymentNames(p, names)),
+    payments: order.payments.map((p) =>
+      withPaymentNames(p, names, closedShiftIds),
+    ),
     voidedPayments: (order.voidedPayments ?? []).map((p) =>
-      withPaymentNames(p, names),
+      withPaymentNames(p, names, closedShiftIds),
     ),
   };
 }
@@ -214,6 +230,7 @@ function mapPaymentToPrisma(input: Payment): PaymentPrismaMatch {
     collectedById: _collectedById,
     collectedByName: _collectedByName,
     voidedByName: _voidedByName,
+    shiftClosed: _shiftClosed,
     ...payment
   } = input;
   const extras =

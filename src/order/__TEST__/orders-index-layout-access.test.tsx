@@ -18,6 +18,9 @@ vi.mock("@/document/db_repository", () => ({
 vi.mock("@/order/db_repository", () => ({
   find: (...args: unknown[]) => findOrder(...args),
 }));
+vi.mock("@/feature-flags/server", () => ({
+  isFeatureEnabled: vi.fn().mockResolvedValue(true),
+}));
 vi.mock("@/order/components/order-item", () => ({
   default: ({ order }: { order: { id: string } }) => (
     <li>venta-{order.id}</li>
