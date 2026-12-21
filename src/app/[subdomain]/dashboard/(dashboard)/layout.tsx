@@ -5,14 +5,17 @@ import { extractRouterConfig } from "uploadthing/server";
 import { ourFileRouter } from "@/app/api/uploadthing/core";
 import {ScrollArea} from "@/shared/components/ui/scroll-area";
 import {MobileSidebar} from "@/shared/components/layout/mobile-sidebar";
+import { NavVisibilityProvider } from "@/shared/nav-visibility";
+import { showCollectibleOrdersMenu } from "@/order/collectible-menu";
 
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const collectibleOrders = await showCollectibleOrdersMenu();
   return (
-    <>
+    <NavVisibilityProvider value={{ collectibleOrders }}>
       <Header/>
       <div className="flex h-screen overflow-hidden">
         <div className="hidden md:flex md:w-[234px]">
@@ -28,6 +31,6 @@ export default function DashboardLayout({
           </ScrollArea>
         </main>
       </div>
-    </>
+    </NavVisibilityProvider>
   );
 }
