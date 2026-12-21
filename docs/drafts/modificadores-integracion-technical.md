@@ -297,6 +297,7 @@ export const CollectOrderPaymentSchema = z.object({
 | `no_cash_shift` | Sin caja, cerrada o distinta | «Abre la caja para cobrar» |
 | `payment_invalid` | Reglas de medios (`buildPayments`) | Los de `payTable` |
 | `stock` | Stock insuficiente al saldar o emitir | Lleva `productName`, `available`, `required`. La UI arma «No hay stock suficiente de Limonada (disponible 2, se necesitan 5)» y el final según el modo («… vuelve a cobrar» / «… vuelve a emitir el comprobante») y según `stock:create` («Registra un «Nuevo ajuste» de tipo «Incremento» en Movimientos de stock…» o «Pide a un cajero o administrador que registre el ajuste») |
+| `stock_unverifiable` | Un producto de una línea no se encuentra al verificar el stock | «No se pudo verificar el stock de un producto del pedido. Revisa que siga existiendo y vuelve a intentar» |
 | `document_failed` | Falla del comprobante | «No se registró el pago: no se pudo generar el comprobante (motivo)» o «No se emitió el comprobante (motivo)» |
 
 - **Precedencia de `decideCollection`** (pura; recibe `{ total, paid, isPaid, isCollectible, documentId }` del pedido
@@ -314,7 +315,7 @@ export const CollectOrderPaymentSchema = z.object({
   5. `balance_changed` si `expectedBalance ≠ balance` (el total no cambió): otro cajero abonó o se anuló un abono.
   6. `invalid_amount` si `amount < 0`, `amount > balance`, o `amount = 0` con `balance > 0`.
   7. `receipt_required` si salda o emite sin `receipt`; `zero_total_document` si el total es 0.00 con boleta o factura.
-  8. En la transacción, después: `no_cash_shift`, `payment_invalid`, `stock`, `document_failed`.
+  8. En la transacción, después: `no_cash_shift`, `payment_invalid`, `stock`, `stock_unverifiable`, `document_failed`.
 
   No hay versión del pedido: `Order.updatedAt` cambia con cada abono y anulación, y compararla haría inalcanzable
   `balance_changed`. Total y saldo vistos bastan para decidir qué mensaje corresponde.
@@ -344,9 +345,11 @@ export const CollectOrderPaymentSchema = z.object({
 
 ### 5.9 `verifyOrderCollection`, `settleOrder` y `buildPayments`
 
-- `verifyOrderCollection({ orderId, collectionId })` (`payments:create`):
+- `verifyOrderCollection({ orderId, collectionId, kind })` (`payments:create`; `kind` = `collect` o `emit`, el intento que se consulta):
   `{ registered: true; result } | { registered: false; order: CollectibleOrderView }`. Busca pagos con ese
-  `collectionId`; en una emisión, `registered` si el pedido tiene documento. La UI bloquea **Cobrar** y **Emitir
+  `collectionId`: un intento `collect` está registrado solo si existe ese pago; un intento `emit` lo está además si el pedido
+  tiene documento, y solo en pedidos por cobrar (con `externalRef` y sin sesión): un pedido de mesa o histórico con documento
+  nunca responde «emitido». La UI bloquea **Cobrar** y **Emitir
   comprobante** del pedido mientras un intento esté sin respuesta. Un reenvío con el mismo `collectionId` nunca crea otro
   pago (paso 2 y unicidad parcial (`orderId`, `collectionId`, `method`)). La búsqueda exige que el pedido sea de la
   empresa de la sesión; uno ajeno responde como inexistente.
@@ -679,7 +682,7 @@ traducidos a `detalle` con la notación del contrato.
 // src/order/collection-schema.ts (T6)
 export type CollectionFailure = Readonly<{ success: false; message: string; reason:
   | "not_collectible" | "total_changed" | "balance_changed" | "already_paid" | "overpaid" | "zero_balance"
-  | "invalid_amount" | "receipt_required" | "zero_total_document" | "no_cash_shift" | "payment_invalid" | "stock"
+  | "invalid_amount" | "receipt_required" | "zero_total_document" | "no_cash_shift" | "payment_invalid" | "stock" | "stock_unverifiable"
   | "document_failed";
   total?: number; balance?: number; documentId?: string;          // number solo al presentar; el cálculo es Decimal
   productName?: string; available?: number; required?: number }>;
@@ -1186,7 +1189,6 @@ Títulos de `modificadores.md §10` reutilizados textualmente (★). Criterios d
 - `un cobro con saldo cero responde ya no tiene saldo antes que total cambiado`
 - `un pedido pagado responde ya pagado antes que cualquier otra comprobación` [P33]
 - `con abonos de 100.10 y 200.20 sobre 978.00 un pago de 677.70 salda el pedido`
-- `rechaza cobrar o emitir sin caja abierta` [P36]
 - `rechaza cobrar un pedido que no está por cobrar` [P23]
 
 `src/order/__TEST__/decide-payment-void.test.ts`
@@ -1952,7 +1954,7 @@ Numeración de la definición cerrada (`f76e71bb`).
 | 33 | Bloqueo del pedido | `dos cobros simultáneos del mismo saldo registran uno solo…` | T6 |
 | 34 | `verifyOrderCollection` | `reenviar un cobro con el mismo collectionId…`; `reenviar una emisión ya registrada…`; `un cobro sin respuesta bloquea Cobrar hasta consultar` | T6, T9 |
 | 35 | `settleOrder` (rollback) | `una factura que no se puede generar no registra el pago` | T6, T9 |
-| 36 | `decideCollection` (`no_cash_shift`) | `rechaza cobrar o emitir sin caja abierta`; `sin caja abierta deshabilita el cobro` | T6, T9 |
+| 36 | `collectOrderPayment` (`no_cash_shift`; la decisión pura no conoce la caja) | `un vendedor no cobra en efectivo y sin caja abierta no cobra`; `emitir comprobante con saldo cero deja el pedido pagado sin pago nuevo, en la caja abierta y con su fecha` (rechazo sin caja); `sin caja abierta deshabilita el cobro` | T6, T9 |
 | 37 | `settleOrder` (`stock`) | `falta de stock al saldar no registra el pago; tras un ingreso se completa y descuenta` | T6, T9 |
 | 38 | §5.15, `cancelOrder` | `rechaza anular un pedido gestionado…`; `el detalle de un pedido gestionado no ofrece editar ni anular` | T4, T6, T12 |
 | 39 | `buildShiftReport`, `saleDateFilter` | ★ `un abono entra en el cierre de caja del turno en que se cobró`; `filtrar por el día de un abono no lista la venta saldada después` | T7 |

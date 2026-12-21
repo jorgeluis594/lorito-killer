@@ -28,6 +28,9 @@ import {
   enqueueDocumentTaxDispatch,
 } from "@/document/tax-dispatch-outbox";
 import { protectedAction } from "@/authorization/server";
+import { isManagedExternally } from "@/modifier/use-cases/managed";
+import { managedCancelMessage } from "@/order/use-cases/managed-cancel-message";
+import { readIntegrationEnv } from "@/integration/env";
 import prisma from "@/lib/prisma";
 import { isFeatureEnabled } from "@/feature-flags";
 import { resolveOrderSellerId } from "@/order/use-cases/resolve-order-seller-id";
@@ -254,6 +257,24 @@ export const cancelOrder = protectedAction(
       findOrder(orderId, user.companyId),
       findBillingDocumentFor(orderId, user.companyId),
     ]);
+
+    // Un pedido de la integración no se anula desde el ERP, tenga o no comprobante.
+    if (
+      orderResponse.success &&
+      isManagedExternally({ externalRef: orderResponse.data.externalRef })
+    ) {
+      log.warn("managed_edit_rejected", {
+        companyId: user.companyId,
+        userId: user.id,
+        entity: "order",
+        entityId: orderId,
+      });
+      return {
+        success: false,
+        type: "ManagedExternally",
+        message: managedCancelMessage(readIntegrationEnv().name),
+      };
+    }
 
     if (!orderResponse.success || !documentResponse.success) {
       return { success: false, message: "No se encontró la venta" };
