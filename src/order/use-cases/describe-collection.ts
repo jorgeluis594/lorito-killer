@@ -118,6 +118,33 @@ export const CLOSED_SHIFT_ABONOS_NOTICE =
 /** Qué intento se consulta con `verifyOrderCollection`. */
 export type AttemptKind = "collect" | "emit";
 
+/** Un intento de cobro: su tipo y el `collectionId` que lo identifica en el servidor. */
+export type Attempt = Readonly<{ kind: AttemptKind; collectionId: string }>;
+
+/**
+ * Un reenvío del mismo intento reutiliza su `collectionId` (el servidor lo
+ * reconoce y nunca duplica el pago); otro tipo de intento genera uno nuevo.
+ */
+export function attemptFor(
+  current: Attempt | null,
+  kind: AttemptKind,
+  makeId: () => string,
+): Attempt {
+  return current?.kind === kind ? current : { kind, collectionId: makeId() };
+}
+
+/**
+ * Qué intento queda tras la respuesta: un cobro hecho o un rechazo con
+ * `reason` cierran el intento; sin respuesta, el intento sigue y se reenvía
+ * con el mismo `collectionId`.
+ */
+export function attemptAfter(
+  attempt: Attempt,
+  response: { success: boolean; reason?: string },
+): Attempt | null {
+  return isUnknownOutcome(response) ? attempt : null;
+}
+
 /** Mensaje de stock según el modo y si quien cobra puede mover stock. */
 export function stockFailureMessage(
   failure: Pick<CollectionFailure, "productName" | "available" | "required">,

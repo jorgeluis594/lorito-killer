@@ -64,7 +64,7 @@ export function TablePaymentView({
     initialData.receipt,
     lookupCustomerDocumentAction,
   );
-  const { receipt, fieldErrors } = receiptForm;
+  const { receipt, reset: resetReceipt } = receiptForm;
   const paymentForm = usePaymentMethodForm();
   const { method, setMethod } = paymentForm;
   const [result, setResult] = useState<TablePaymentResult | null>(
@@ -124,7 +124,7 @@ export function TablePaymentView({
         setMethod("");
       }
       if (receiptChanged) {
-        receiptForm.reset(latest.receipt);
+        resetReceipt(latest.receipt);
         setError("");
       }
       setData(latest);
@@ -137,7 +137,7 @@ export function TablePaymentView({
       );
       return false;
     }
-  }, []);
+  }, [resetReceipt, setMethod]);
 
   const onRealtime = useCallback(() => {
     if (!busyRef.current) void refresh();

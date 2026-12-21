@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  attemptAfter,
+  attemptFor,
   checkCollectionAmount,
   collectionFooter,
   collectionModeNote,
@@ -275,6 +277,38 @@ describe("lista de pedidos por cobrar", () => {
   test("la hora de carga se lee en la hora de Lima", () => {
     expect(loadedAtText(new Date("2026-12-20T15:40:00Z"))).toBe(
       "Actualizado a las 10:40",
+    );
+  });
+});
+
+describe("intentos de cobro", () => {
+  const ids = () => {
+    let n = 0;
+    return () => `id-${++n}`;
+  };
+
+  test("reenviar el mismo intento reutiliza su collectionId", () => {
+    const makeId = ids();
+    const first = attemptFor(null, "collect", makeId);
+    const retry = attemptFor(attemptAfter(first, { success: false }), "collect", makeId);
+    expect(retry.collectionId).toBe(first.collectionId);
+  });
+
+  test("un rechazo con reason o un cobro hecho cierran el intento y el siguiente usa otro collectionId", () => {
+    const makeId = ids();
+    const first = attemptFor(null, "collect", makeId);
+    expect(attemptAfter(first, { success: false, reason: "total_changed" })).toBeNull();
+    expect(attemptAfter(first, { success: true })).toBeNull();
+    expect(attemptFor(null, "collect", makeId).collectionId).not.toBe(
+      first.collectionId,
+    );
+  });
+
+  test("emitir tras un intento de cobrar abre otro intento", () => {
+    const makeId = ids();
+    const collect = attemptFor(null, "collect", makeId);
+    expect(attemptFor(collect, "emit", makeId).collectionId).not.toBe(
+      collect.collectionId,
     );
   });
 });

@@ -9,6 +9,7 @@ import { NavItem } from "@/ui/types";
 import { Dispatch, SetStateAction } from "react";
 import { usePermission } from "@/authorization/client";
 import { useOptionalFeatureEnabled } from "@/feature-flags/client";
+import { useNavVisibility } from "@/shared/nav-visibility";
 
 function NavLink({
   item,
@@ -20,12 +21,14 @@ function NavLink({
   setOpen?: Dispatch<SetStateAction<boolean>>;
 }) {
   const featureEnabled = useOptionalFeatureEnabled(item.feature);
+  const visibility = useNavVisibility();
   const allowed = usePermission(
     item.permission?.resource ?? "orders",
     item.permission?.action ?? "read",
   );
 
   if (!featureEnabled || !allowed) return null;
+  if (item.visibleWhen && !visibility[item.visibleWhen]) return null;
 
   const Icon = Icons[item.icon || "arrowRight"];
 
