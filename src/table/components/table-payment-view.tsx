@@ -7,27 +7,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  CreditCard,
-  Smartphone,
   ReceiptText,
   Loader2,
-  Banknote,
-  Layers,
   Printer,
-  Search,
 } from "lucide-react";
 import { Button } from "@/shared/components/ui/button";
-import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
-import {
-  ToggleGroup,
-  ToggleGroupItem,
-} from "@/shared/components/ui/toggle-group";
 import { useToast } from "@/shared/components/ui/use-toast";
 import { cn, formatPrice } from "@/lib/utils";
 import {
   tableReceiptsEqual,
-  TableReceiptSchema,
   type TablePaymentInput,
   type TableReceiptInput,
 } from "../payment-schema";
@@ -47,29 +35,16 @@ import {
 } from "../actions";
 import { TableRealtimeListener } from "./table-realtime-listener";
 import { lookupCustomerDocumentAction } from "@/customer/actions";
-
-const labels: Record<string, string> = {
-  debit_card: "Tarjeta de débito",
-  credit_card: "Tarjeta de crédito",
-  wallet: "Yape / Plin",
-  cash: "Efectivo",
-  combine: "Combinado",
-  register: "Cobro en caja",
-};
-const documentLabels = {
-  ticket: "Nota de venta",
-  receipt: "Boleta",
-  invoice: "Factura",
-};
-const emptyCustomer = {
-  documentType: "DNI" as const,
-  documentNumber: "",
-  legalName: "",
-  address: "",
-};
-const lookupFormats = { DNI: /^\d{8}$/, RUC: /^\d{11}$/ } as const;
-const isLookupType = (type: string): type is keyof typeof lookupFormats =>
-  type === "DNI" || type === "RUC";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import {
+  PAYMENT_LABELS as labels,
+  PaymentMethodFields,
+  ReceiptFields,
+  SendToRegisterAction,
+  paymentNeeds,
+  usePaymentMethodForm,
+  useReceiptForm,
+} from "@/order/components/payment-method-fields";
 const channelOf = (kind: TablePaymentData["kind"]): ServiceChannel =>
   kind === "table" ? "TABLE" : kind === "delivery" ? "DELIVERY" : "TAKE_AWAY";
 
@@ -85,38 +60,18 @@ export function TablePaymentView({
     ? `/dashboard/tables/${data.tableId}/order`
     : `/dashboard/tables/delivery/${data.sessionId}/order`;
   const [step, setStep] = useState<"review" | "payment">("review");
-  const [receipt, setReceipt] = useState<TableReceiptInput>(
+  const receiptForm = useReceiptForm(
     initialData.receipt,
+    lookupCustomerDocumentAction,
   );
-  const [customer, setCustomer] = useState(
-    initialData.receipt.customer ?? emptyCustomer,
-  );
-  const [includeCustomer, setIncludeCustomer] = useState(
-    !!initialData.receipt.customer,
-  );
-  const [lookup, setLookup] = useState<{
-    state: "idle" | "loading" | "error";
-    message: string;
-  }>({ state: "idle", message: "" });
-  const lookupSeq = useRef(0);
-  const [method, setMethod] = useState<TablePaymentInput["method"] | "">("");
-  const [cashReceived, setCashReceived] = useState("");
-  const [contributions, setContributions] = useState({
-    cash: "",
-    debit_card: "",
-    credit_card: "",
-    wallet: "",
-  });
-  const [wallet, setWallet] = useState({
-    name: "Yape / Plin",
-    operationCode: "",
-  });
+  const { receipt, fieldErrors } = receiptForm;
+  const paymentForm = usePaymentMethodForm();
+  const { method, setMethod } = paymentForm;
   const [result, setResult] = useState<TablePaymentResult | null>(
     initialData.result,
   );
   const [error, setError] = useState("");
   const channel = channelOf(data.kind);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [uncertain, setUncertain] = useState(false);
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -137,15 +92,11 @@ export function TablePaymentView({
     data.draftCount > 0 ||
     data.total <= 0 ||
     closed;
-  const needsWallet =
-    canCollectCash &&
-    (method === "wallet" ||
-      (method === "combine" && Number(contributions.wallet) > 0));
-  const needsCash =
-    method === "cash" ||
-    (method === "combine" && Number(contributions.cash) > 0);
-  const cashAmount =
-    method === "cash" ? data.total : Number(contributions.cash);
+  const { needsWallet, needsCash } = paymentNeeds(
+    paymentForm,
+    data.total,
+    canCollectCash,
+  );
 
   const refresh = useCallback(async () => {
     const current = dataRef.current;
@@ -173,11 +124,8 @@ export function TablePaymentView({
         setMethod("");
       }
       if (receiptChanged) {
-        setReceipt(latest.receipt);
-        setCustomer(latest.receipt.customer ?? emptyCustomer);
-        setIncludeCustomer(!!latest.receipt.customer);
+        receiptForm.reset(latest.receipt);
         setError("");
-        setFieldErrors({});
       }
       setData(latest);
       setUncertain(false);
@@ -217,93 +165,14 @@ export function TablePaymentView({
     else paymentHeading.current?.focus();
   }, [step]);
 
-  function cancelLookup() {
-    lookupSeq.current += 1;
-    setLookup({ state: "idle", message: "" });
-  }
-
-  async function lookupDocument(documentType: string, rawNumber: string) {
-    if (!isLookupType(documentType)) return;
-    const documentNumber = rawNumber.trim();
-    if (!lookupFormats[documentType].test(documentNumber)) {
-      setLookup({
-        state: "error",
-        message:
-          documentType === "RUC"
-            ? "El RUC debe tener 11 dígitos."
-            : "El DNI debe tener 8 dígitos.",
-      });
-      return;
-    }
-    const seq = ++lookupSeq.current;
-    setLookup({ state: "loading", message: "Buscando datos del cliente…" });
-    try {
-      const response = await lookupCustomerDocumentAction({
-        documentType,
-        documentNumber,
-      });
-      if (seq !== lookupSeq.current) return;
-      if (!response.success) {
-        setLookup({ state: "error", message: response.message });
-        return;
-      }
-      setCustomer((current) =>
-        current.documentType === documentType &&
-        current.documentNumber.trim() === documentNumber
-          ? {
-              ...current,
-              legalName: response.data.legalName,
-              address: response.data.address || current.address,
-            }
-          : current,
-      );
-      setFieldErrors(({ "customer.legalName": _n, ...rest }) => rest);
-      setLookup({ state: "idle", message: "" });
-    } catch {
-      if (seq !== lookupSeq.current) return;
-      setLookup({
-        state: "error",
-        message:
-          "No se pudo consultar el documento. Ingresa los datos manualmente.",
-      });
-    }
-  }
-
-  function receiptValue(): TableReceiptInput {
-    return {
-      documentType: receipt.documentType,
-      customer:
-        receipt.documentType === "invoice" ||
-        (receipt.documentType === "receipt" && includeCustomer)
-          ? customer
-          : undefined,
-    };
-  }
-  function validateReceipt() {
-    const parsed = TableReceiptSchema.safeParse(receiptValue());
-    if (parsed.success) {
-      setFieldErrors({});
-      return true;
-    }
-    setFieldErrors(
-      Object.fromEntries(
-        parsed.error.issues.map((issue) => [
-          issue.path.join("."),
-          issue.message,
-        ]),
-      ),
-    );
-    setTimeout(
-      () =>
-        formRef.current
-          ?.querySelector<HTMLInputElement>('[aria-invalid="true"]')
-          ?.focus(),
-      0,
-    );
-    return false;
-  }
   async function submit() {
-    if (busyRef.current || blocked || !method || !validateReceipt()) return;
+    if (
+      busyRef.current ||
+      blocked ||
+      !method ||
+      !receiptForm.validateReceipt(formRef)
+    )
+      return;
     busyRef.current = true;
     setBusy(true);
     setError("");
@@ -314,25 +183,27 @@ export function TablePaymentView({
         orderVersion: data.orderVersion,
         expectedTotal: data.total,
         cashShiftId: data.cashShift?.id ?? null,
-        receipt: receiptValue(),
+        receipt: receiptForm.receiptValue(),
         method,
         ...(needsCash
           ? {
               cashReceived:
-                cashReceived === "" ? undefined : Number(cashReceived),
+                paymentForm.cashReceived === ""
+                  ? undefined
+                  : Number(paymentForm.cashReceived),
             }
           : {}),
         ...(method === "combine"
           ? {
               contributions: Object.fromEntries(
-                Object.entries(contributions).map(([key, value]) => [
+                Object.entries(paymentForm.contributions).map(([key, value]) => [
                   key,
                   Number(value),
                 ]),
               ) as TablePaymentInput["contributions"],
             }
           : {}),
-        ...(needsWallet ? { wallet } : {}),
+        ...(needsWallet ? { wallet: paymentForm.wallet } : {}),
       });
       if (response.success) setResult(response.data);
       else {
@@ -576,6 +447,10 @@ export function TablePaymentView({
                   <p className="text-sm font-semibold break-words">
                     {item.name}
                   </p>
+                  {item.description ? (
+                    <p className="text-sm break-words">{item.description}</p>
+                  ) : null}
+                  <SaleLineModifiers modifiers={item.modifiers} />
                 </div>
                 <span className="shrink-0 text-sm tabular-nums">
                   {formatPrice(item.total)}
@@ -660,364 +535,29 @@ export function TablePaymentView({
                 Ver cuenta
               </Button>
             </div>
-            <fieldset disabled={busy} className="min-w-0">
-              <legend className="mb-3 text-sm font-bold">Comprobante</legend>
-              <ToggleGroup
-                type="single"
-                value={receipt.documentType}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  setReceipt({
-                    documentType: value as TableReceiptInput["documentType"],
-                  });
-                  if (value === "invoice") {
-                    setCustomer((current) => ({
-                      ...current,
-                      documentType: "RUC",
-                    }));
-                    setIncludeCustomer(true);
-                  }
-                  setFieldErrors({});
-                }}
-                className="grid grid-cols-3 items-stretch gap-2"
-                aria-label="Comprobante"
-              >
-                {data.documents.map((value) => (
-                  <ToggleGroupItem
-                    key={value}
-                    value={value}
-                    variant="outline"
-                    className="h-auto min-h-12 px-2 py-2 text-sm"
-                  >
-                    {documentLabels[value]}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              {receipt.documentType === "receipt" ? (
-                <label className="mt-3 flex min-h-11 items-center gap-3 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={includeCustomer}
-                    onChange={(event) =>
-                      setIncludeCustomer(event.target.checked)
-                    }
-                    className="size-5 accent-primary"
-                  />
-                  Agregar datos del cliente
-                </label>
-              ) : null}
-              {receipt.documentType === "invoice" ||
-              (receipt.documentType === "receipt" && includeCustomer) ? (
-                <div className="mt-5 flex flex-col gap-4">
-                  {receipt.documentType === "receipt" ? (
-                    <div className="flex flex-col gap-2">
-                      <Label htmlFor="customer-type">Tipo de documento</Label>
-                      <select
-                        id="customer-type"
-                        value={customer.documentType}
-                        onChange={(event) => {
-                          cancelLookup();
-                          setCustomer({
-                            ...customer,
-                            documentType: event.target
-                              .value as typeof customer.documentType,
-                          });
-                        }}
-                        className="min-h-11 rounded-lg border border-input bg-background px-3 text-base"
-                      >
-                        <option value="DNI">DNI</option>
-                        <option value="CARNET_EXTRANJERIA">
-                          Carnet de extranjería
-                        </option>
-                        <option value="RUC">RUC</option>
-                      </select>
-                    </div>
-                  ) : null}
-                  {(
-                    [
-                      [
-                        "documentNumber",
-                        customer.documentType === "RUC"
-                          ? "RUC"
-                          : "Número de documento",
-                      ],
-                      [
-                        "legalName",
-                        customer.documentType === "RUC"
-                          ? "Razón social"
-                          : "Nombre completo",
-                      ],
-                      [
-                        "address",
-                        receipt.documentType === "invoice"
-                          ? "Dirección fiscal"
-                          : "Dirección (opcional)",
-                      ],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <div key={key} className="flex flex-col gap-2">
-                      <Label htmlFor={`customer-${key}`}>{label}</Label>
-                      <div className="flex gap-2">
-                        <Input
-                          id={`customer-${key}`}
-                          className="scroll-mt-6 text-base"
-                          value={customer[key]}
-                          inputMode={
-                            key === "documentNumber" &&
-                            customer.documentType !== "CARNET_EXTRANJERIA"
-                              ? "numeric"
-                              : "text"
-                          }
-                          maxLength={
-                            key === "documentNumber"
-                              ? customer.documentType === "DNI"
-                                ? 8
-                                : customer.documentType === "RUC"
-                                  ? 11
-                                  : 15
-                              : key === "legalName"
-                                ? 200
-                                : 300
-                          }
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            setCustomer({
-                              ...customer,
-                              [key]: value,
-                            });
-                            if (key !== "documentNumber") return;
-                            const type = customer.documentType;
-                            if (
-                              isLookupType(type) &&
-                              lookupFormats[type].test(value.trim())
-                            )
-                              void lookupDocument(type, value);
-                            else cancelLookup();
-                          }}
-                          aria-invalid={!!fieldErrors[`customer.${key}`]}
-                          aria-describedby={
-                            [
-                              fieldErrors[`customer.${key}`]
-                                ? `error-${key}`
-                                : "",
-                              key === "documentNumber" && lookup.message
-                                ? "customer-lookup-status"
-                                : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ") || undefined
-                          }
-                        />
-                        {key === "documentNumber" &&
-                        isLookupType(customer.documentType) ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            className="size-11 shrink-0"
-                            aria-label="Buscar datos del documento"
-                            disabled={lookup.state === "loading"}
-                            onClick={() =>
-                              void lookupDocument(
-                                customer.documentType,
-                                customer.documentNumber,
-                              )
-                            }
-                          >
-                            {lookup.state === "loading" ? (
-                              <Loader2 className="size-4 animate-spin" />
-                            ) : (
-                              <Search className="size-4" />
-                            )}
-                          </Button>
-                        ) : null}
-                      </div>
-                      {key === "documentNumber" && lookup.message ? (
-                        <p
-                          id="customer-lookup-status"
-                          role="status"
-                          className={cn(
-                            "text-sm",
-                            lookup.state === "error"
-                              ? "text-destructive"
-                              : "text-muted-foreground",
-                          )}
-                        >
-                          {lookup.message}
-                        </p>
-                      ) : null}
-                      {fieldErrors[`customer.${key}`] ? (
-                        <p
-                          id={`error-${key}`}
-                          role="alert"
-                          className="text-sm text-destructive"
-                        >
-                          {fieldErrors[`customer.${key}`]}
-                        </p>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </fieldset>
-            <fieldset
+            <ReceiptFields
+              form={receiptForm}
+              documents={data.documents}
+              disabled={busy}
+            />
+            <PaymentMethodFields
+              form={paymentForm}
+              amount={data.total}
+              canCollectCash={canCollectCash}
               disabled={busy || !!data.draftCount || closed}
-              className="min-w-0"
+              onMethodChange={(value) => {
+                if (receiptForm.validateReceipt(formRef)) setMethod(value);
+              }}
             >
-              <legend className="mb-3 text-sm font-bold">Medio de pago</legend>
-              <ToggleGroup
-                type="single"
-                value={method === "credit_card" ? "debit_card" : method}
-                onValueChange={(value) => {
-                  if (value && validateReceipt())
-                    setMethod(value as TablePaymentInput["method"]);
-                }}
-                className="grid grid-cols-2 gap-3"
-                aria-label="Medio de pago"
-              >
-                {[
-                  { value: "debit_card", label: "Tarjeta", icon: CreditCard },
-                  { value: "wallet", label: "Yape / Plin", icon: Smartphone },
-                  ...(canCollectCash
-                    ? [
-                        { value: "cash", label: "Efectivo", icon: Banknote },
-                        { value: "combine", label: "Combinado", icon: Layers },
-                      ]
-                    : []),
-                ].map(({ value, label, icon: Icon }) => (
-                  <ToggleGroupItem
-                    key={value}
-                    value={value}
-                    variant="outline"
-                    className="flex h-auto min-h-20 flex-col gap-2 py-3"
-                  >
-                    <Icon className="size-5" aria-hidden />
-                    {label}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              {method === "debit_card" || method === "credit_card" ? (
-                <ToggleGroup
-                  type="single"
-                  value={method}
-                  aria-label="Tipo de tarjeta"
-                  onValueChange={(value) => {
-                    if (value) setMethod(value as "debit_card" | "credit_card");
-                  }}
-                  className="mt-3 justify-start"
-                >
-                  <ToggleGroupItem value="debit_card" className="min-h-11">
-                    Débito
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="credit_card" className="min-h-11">
-                    Crédito
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              ) : null}
               {!canCollectCash ? (
-                <div className="mt-4 border-t pt-3">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="w-full justify-between"
-                    onClick={() => {
-                      if (validateReceipt()) setMethod("register");
-                    }}
-                  >
-                    Enviar a caja
-                    <ArrowRight aria-hidden />
-                  </Button>
-                  <p className="px-4 text-xs text-muted-foreground">
-                    Para efectivo o pago combinado
-                  </p>
-                </div>
+                <SendToRegisterAction
+                  onClick={() => {
+                    if (receiptForm.validateReceipt(formRef))
+                      setMethod("register");
+                  }}
+                />
               ) : null}
-              {method === "combine" ? (
-                <div className="mt-4 grid grid-cols-2 gap-4">
-                  {Object.entries(contributions).map(([key, value]) => (
-                    <div key={key} className="flex flex-col gap-2">
-                      <Label htmlFor={`amount-${key}`}>
-                        {labels[key]} · S/
-                      </Label>
-                      <Input
-                        id={`amount-${key}`}
-                        type="number"
-                        inputMode="decimal"
-                        min="0"
-                        step="0.01"
-                        value={value}
-                        onChange={(event) =>
-                          setContributions({
-                            ...contributions,
-                            [key]: event.target.value,
-                          })
-                        }
-                      />
-                    </div>
-                  ))}
-                  <p className="col-span-2 text-sm">
-                    Por asignar:{" "}
-                    <strong>
-                      {formatPrice(
-                        data.total -
-                          Object.values(contributions).reduce(
-                            (sum, value) =>
-                              sum + Math.round(Number(value) * 100),
-                            0,
-                          ) /
-                            100,
-                      )}
-                    </strong>
-                  </p>
-                </div>
-              ) : null}
-              {needsCash ? (
-                <div className="mt-4 flex flex-col gap-2">
-                  <Label htmlFor="cash-received">
-                    Efectivo recibido · S/
-                    {method === "combine" ? " (opcional)" : ""}
-                  </Label>
-                  <Input
-                    id="cash-received"
-                    required={method === "cash"}
-                    type="number"
-                    inputMode="decimal"
-                    min={cashAmount}
-                    step="0.01"
-                    value={cashReceived}
-                    onChange={(event) => setCashReceived(event.target.value)}
-                  />
-                  {method === "cash" || cashReceived !== "" ? (
-                    <p className="text-sm">
-                      Vuelto:{" "}
-                      {formatPrice(
-                        Math.max(0, Number(cashReceived) - cashAmount),
-                      )}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-              {needsWallet ? (
-                <div className="mt-4 flex flex-col gap-4">
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="wallet-operationCode">
-                      Código de operación (opcional)
-                    </Label>
-                    <Input
-                      id="wallet-operationCode"
-                      value={wallet.operationCode}
-                      maxLength={100}
-                      onChange={(event) =>
-                        setWallet({
-                          ...wallet,
-                          operationCode: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </fieldset>
+            </PaymentMethodFields>
             {!data.cashShift ? (
               <p role="status" className="text-sm">
                 No hay una caja compartida abierta. Solicita su apertura en
