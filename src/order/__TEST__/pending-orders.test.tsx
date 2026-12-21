@@ -311,7 +311,7 @@ describe("pantalla de cobro", () => {
     const show = (result: React.ComponentProps<typeof CollectionResultView>["result"]) =>
       text(
         renderToStaticMarkup(
-          <CollectionResultView result={result} total={978} methodLabel="Yape / Plin" listQuery={{}} />,
+          <CollectionResultView result={result} total={978} methodLabel="Yape / Plin" listQuery={{}} print={vi.fn()} />,
         ),
       );
     const abono = show(abonoResult);

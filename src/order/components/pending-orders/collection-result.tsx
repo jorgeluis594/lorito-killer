@@ -13,11 +13,6 @@ export type PrintReceipt = (
   orderId: string,
 ) => Promise<{ success: boolean; message?: string }>;
 
-const defaultPrint: PrintReceipt = async (orderId) => {
-  const { printOrderReceipt } = await import("@/printing/print-order-receipt");
-  return printOrderReceipt(orderId);
-};
-
 /**
  * Resultado del cobro: «Abono registrado», «Pago confirmado» o «Comprobante
  * emitido». La acción principal siempre vuelve a la lista.
@@ -27,13 +22,14 @@ export function CollectionResultView({
   total,
   methodLabel,
   listQuery,
-  print = defaultPrint,
+  print,
 }: {
   result: CollectionResult;
   total: number;
   /** Medio elegido en esta pantalla; vacío si el resultado vino de una consulta. */
   methodLabel: string | null;
   listQuery: PendingOrdersQuery;
+  /** Reimpresión del comprobante; sin ella no se ofrece **Imprimir Comprobante**. */
   print?: PrintReceipt;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -59,7 +55,7 @@ export function CollectionResultView({
       : methodLabel;
 
   async function reprint() {
-    if (busy) return;
+    if (busy || !print) return;
     setBusy(true);
     setPrintStatus("");
     try {
@@ -146,7 +142,7 @@ export function CollectionResultView({
         <Button asChild variant="outline" className="min-h-12">
           <Link href={orderDetailHref(result.orderId)}>Ver pedido</Link>
         </Button>
-      ) : (
+      ) : print ? (
         <Button
           variant="outline"
           className="min-h-12"
@@ -156,7 +152,7 @@ export function CollectionResultView({
           <Printer aria-hidden />
           {busy ? "Preparando…" : "Imprimir Comprobante"}
         </Button>
-      )}
+      ) : null}
       {printStatus ? (
         <p role="status" className="text-sm">
           {printStatus}

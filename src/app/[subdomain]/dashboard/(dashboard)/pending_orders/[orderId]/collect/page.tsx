@@ -11,7 +11,7 @@ import {
   loadCollectibleOrder,
   verifyOrderCollection,
 } from "@/order/collection-actions";
-import { CollectionScreen } from "@/order/components/pending-orders/collection-screen";
+import { CollectionScreenContainer } from "@/order/components/pending-orders/collection-screen-container";
 import {
   pendingOrdersHref,
   readCollectOrigin,
@@ -56,7 +56,7 @@ export default async function CollectOrderPage({
 
   const billing = company.success && company.data.isBillingActivated;
   return (
-    <CollectionScreen
+    <CollectionScreenContainer
       key={order.data.id}
       initialView={order.data}
       origin={origin}
