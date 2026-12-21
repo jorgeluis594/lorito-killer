@@ -25,7 +25,9 @@ export default async function PendingOrdersPage({
     redirect(user.success ? getDefaultRouteForRole(user.data.role) : "/login");
   }
 
-  const state = COLLECTIBLE_FILTERS.some((option) => option.value === query.state)
+  const state = COLLECTIBLE_FILTERS.some(
+    (option) => option.value === query.state,
+  )
     ? (query.state as (typeof COLLECTIBLE_FILTERS)[number]["value"])
     : "all";
   const page = Math.max(1, Math.floor(Number(query.page)) || 1);

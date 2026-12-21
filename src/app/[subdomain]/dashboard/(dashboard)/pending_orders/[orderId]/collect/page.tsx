@@ -55,7 +55,10 @@ export default async function CollectOrderPage({
       documents={billing ? ["ticket", "receipt", "invoice"] : ["ticket"]}
       cashShift={
         shift.success
-          ? { id: shift.data.id, name: shift.data.userName || "Caja del restaurante" }
+          ? {
+              id: shift.data.id,
+              name: shift.data.userName || "Caja del restaurante",
+            }
           : null
       }
       canCollectCash={user.role === "ADMIN" || user.role === "CASHIER"}

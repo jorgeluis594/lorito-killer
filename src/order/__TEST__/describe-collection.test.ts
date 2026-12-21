@@ -169,13 +169,28 @@ describe("rechazos del cobro", () => {
 
   test("sin saldo ofrece Emitir comprobante y un pedido pagado enlaza su comprobante", () => {
     const zero = describeCollectionFailure(
-      collectionFailure("zero_balance", "Este pedido ya no tiene saldo. Emite su comprobante"),
-      { kind: "collect", attemptedAmount: 5, viewBalance: 5, canAdjustStock: true },
+      collectionFailure(
+        "zero_balance",
+        "Este pedido ya no tiene saldo. Emite su comprobante",
+      ),
+      {
+        kind: "collect",
+        attemptedAmount: 5,
+        viewBalance: 5,
+        canAdjustStock: true,
+      },
     );
     expect(zero.offerEmit).toBe(true);
     const paid = describeCollectionFailure(
-      collectionFailure("already_paid", "Este pedido ya está pagado", { documentId: "doc-1" }),
-      { kind: "collect", attemptedAmount: 5, viewBalance: 5, canAdjustStock: true },
+      collectionFailure("already_paid", "Este pedido ya está pagado", {
+        documentId: "doc-1",
+      }),
+      {
+        kind: "collect",
+        attemptedAmount: 5,
+        viewBalance: 5,
+        canAdjustStock: true,
+      },
     );
     expect(paid.documentId).toBe("doc-1");
   });
@@ -183,7 +198,12 @@ describe("rechazos del cobro", () => {
   test("sin caja abierta enlaza a Caja chica", () => {
     const feedback = describeCollectionFailure(
       collectionFailure("no_cash_shift", "Abre la caja para cobrar"),
-      { kind: "collect", attemptedAmount: 5, viewBalance: 5, canAdjustStock: true },
+      {
+        kind: "collect",
+        attemptedAmount: 5,
+        viewBalance: 5,
+        canAdjustStock: true,
+      },
     );
     expect(feedback.openCashShiftLink).toBe(true);
   });
@@ -210,18 +230,24 @@ describe("rechazos del cobro", () => {
 
 describe("lista de pedidos por cobrar", () => {
   test("el saldo muestra S/ 0.00 por emitir comprobante y — pagado de más", () => {
-    expect(collectibleBalanceText({ state: "partial", balance: 578 })).toBe(S(578));
-    expect(collectibleBalanceText({ state: "zero_balance", balance: 0 })).toBe(S(0));
-    expect(collectibleBalanceText({ state: "overpaid", balance: -50 })).toBe("—");
+    expect(collectibleBalanceText({ state: "partial", balance: 578 })).toBe(
+      S(578),
+    );
+    expect(collectibleBalanceText({ state: "zero_balance", balance: 0 })).toBe(
+      S(0),
+    );
+    expect(collectibleBalanceText({ state: "overpaid", balance: -50 })).toBe(
+      "—",
+    );
   });
 
   test("el estado de pagado de más lleva lo que sobra", () => {
-    expect(collectibleStateLabel({ state: "overpaid", total: 350, paid: 400 })).toBe(
-      `Pagado de más: ${S(50)}`,
-    );
-    expect(collectibleStateLabel({ state: "zero_balance", total: 5, paid: 5 })).toBe(
-      "Por emitir comprobante",
-    );
+    expect(
+      collectibleStateLabel({ state: "overpaid", total: 350, paid: 400 }),
+    ).toBe(`Pagado de más: ${S(50)}`);
+    expect(
+      collectibleStateLabel({ state: "zero_balance", total: 5, paid: 5 }),
+    ).toBe("Por emitir comprobante");
   });
 
   test("la acción de cada fila depende del estado", () => {
@@ -290,14 +316,20 @@ describe("intentos de cobro", () => {
   test("reenviar el mismo intento reutiliza su collectionId", () => {
     const makeId = ids();
     const first = attemptFor(null, "collect", makeId);
-    const retry = attemptFor(attemptAfter(first, { success: false }), "collect", makeId);
+    const retry = attemptFor(
+      attemptAfter(first, { success: false }),
+      "collect",
+      makeId,
+    );
     expect(retry.collectionId).toBe(first.collectionId);
   });
 
   test("un rechazo con reason o un cobro hecho cierran el intento y el siguiente usa otro collectionId", () => {
     const makeId = ids();
     const first = attemptFor(null, "collect", makeId);
-    expect(attemptAfter(first, { success: false, reason: "total_changed" })).toBeNull();
+    expect(
+      attemptAfter(first, { success: false, reason: "total_changed" }),
+    ).toBeNull();
     expect(attemptAfter(first, { success: true })).toBeNull();
     expect(attemptFor(null, "collect", makeId).collectionId).not.toBe(
       first.collectionId,

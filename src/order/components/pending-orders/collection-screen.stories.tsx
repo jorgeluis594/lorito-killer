@@ -2,11 +2,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { fn } from "storybook/test";
 import { CollectionScreen } from "./collection-screen";
 import { CollectionResultView } from "./collection-result";
-import {
-  abonoResult,
-  orderView,
-  partialView,
-} from "./pending-orders.fixtures";
+import { abonoResult, orderView, partialView } from "./pending-orders.fixtures";
 
 const actions = {
   load: fn(async () => ({ success: true as const, data: partialView() })),
@@ -26,7 +22,10 @@ const actions = {
   })),
   lookupCustomer: fn(async () => ({
     success: true as const,
-    data: { legalName: "Distribuidora Andina S.A.C.", address: "Av. Los Pinos 123" },
+    data: {
+      legalName: "Distribuidora Andina S.A.C.",
+      address: "Av. Los Pinos 123",
+    },
   })),
 };
 
@@ -85,7 +84,12 @@ export const TotalCero: Story = {
 
 export const PagadoDeMas: Story = {
   args: {
-    initialView: orderView({ total: 350, paid: 400, balance: -50, state: "overpaid" }),
+    initialView: orderView({
+      total: 350,
+      paid: 400,
+      balance: -50,
+      state: "overpaid",
+    }),
   },
 };
 
@@ -116,7 +120,13 @@ export const AbonoRegistrado: StoryObj<typeof CollectionResultView> = {
 export const PagoConfirmado: StoryObj<typeof CollectionResultView> = {
   render: () => (
     <CollectionResultView
-      result={{ kind: "settled", orderId: "order-1", documentId: "d", documentType: "receipt", total: 978 }}
+      result={{
+        kind: "settled",
+        orderId: "order-1",
+        documentId: "d",
+        documentType: "receipt",
+        total: 978,
+      }}
       total={978}
       methodLabel="Yape / Plin"
       listQuery={{}}
@@ -128,7 +138,13 @@ export const PagoConfirmado: StoryObj<typeof CollectionResultView> = {
 export const ComprobanteEmitido: StoryObj<typeof CollectionResultView> = {
   render: () => (
     <CollectionResultView
-      result={{ kind: "emitted", orderId: "order-1", documentId: "d", documentType: "invoice", total: 978 }}
+      result={{
+        kind: "emitted",
+        orderId: "order-1",
+        documentId: "d",
+        documentType: "invoice",
+        total: 978,
+      }}
       total={978}
       methodLabel={null}
       listQuery={{}}

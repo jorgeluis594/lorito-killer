@@ -34,6 +34,8 @@ describe("enlaces de Pedidos por cobrar", () => {
   test("sin origen conocido la flecha trata la entrada como de la lista y el detalle abre desde el detalle", () => {
     expect(readCollectOrigin({}).origin).toBe("list");
     expect(readCollectOrigin({ from: "detail" }).origin).toBe("detail");
-    expect(orderDetailHref("o-1")).toBe("/dashboard/orders/o-1?from=pending_orders");
+    expect(orderDetailHref("o-1")).toBe(
+      "/dashboard/orders/o-1?from=pending_orders",
+    );
   });
 });

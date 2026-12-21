@@ -24,10 +24,7 @@ import {
   pendingOrdersHref,
   type PendingOrdersQuery,
 } from "./links";
-import {
-  PendingOrderCards,
-  PendingOrdersTable,
-} from "./pending-order-rows";
+import { PendingOrderCards, PendingOrdersTable } from "./pending-order-rows";
 import {
   PendingOrdersSummary,
   PendingOrdersSummarySkeleton,
@@ -76,9 +73,7 @@ export function PendingOrdersScreen({
   const [search, setSearch] = useState(initialQuery.search);
   const [state, setState] = useState<FilterValue>(initialQuery.state);
   const [page, setPage] = useState(initialQuery.page);
-  const [data, setData] = useState<CollectibleListResult | null>(
-    initialResult,
-  );
+  const [data, setData] = useState<CollectibleListResult | null>(initialResult);
   // Celular: páginas siguientes que «Cargar más» agrega debajo de la actual.
   const [more, setMore] = useState<CollectibleOrderRow[]>([]);
   const [status, setStatus] = useState<Status>(
@@ -266,7 +261,9 @@ export function PendingOrdersScreen({
           <select
             id="pending-orders-filter"
             value={state}
-            onChange={(event) => changeFilter(event.target.value as FilterValue)}
+            onChange={(event) =>
+              changeFilter(event.target.value as FilterValue)
+            }
             className="min-h-11 rounded-lg border border-input bg-background px-3 text-sm"
           >
             {COLLECTIBLE_FILTERS.map((option) => (
@@ -374,13 +371,18 @@ export function PendingOrdersScreen({
                   {
                     search,
                     state,
-                    page: page + 1 + Math.floor(more.length / (data?.pageSize ?? 20)),
+                    page:
+                      page +
+                      1 +
+                      Math.floor(more.length / (data?.pageSize ?? 20)),
                   },
                   "append",
                 )
               }
             >
-              {loadingMore ? <Loader2 className="animate-spin" aria-hidden /> : null}
+              {loadingMore ? (
+                <Loader2 className="animate-spin" aria-hidden />
+              ) : null}
               Cargar más
             </Button>
           ) : null}

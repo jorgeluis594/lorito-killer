@@ -63,7 +63,9 @@ export type CollectionActions = {
   print?: PrintReceipt;
 };
 
-const orderTitle = (view: Pick<CollectibleOrderView, "externalRef" | "createdAt">) =>
+const orderTitle = (
+  view: Pick<CollectibleOrderView, "externalRef" | "createdAt">,
+) =>
   view.externalRef
     ? `Pedido ${view.externalRef}`
     : `Pedido del ${shortLocalizeDate(view.createdAt)}`;
@@ -120,7 +122,9 @@ export function CollectionScreen({
   const [step, setStep] = useState<"review" | "payment">("review");
   const [amountText, setAmountText] = useState(
     initialAmount ??
-      (initialView.state === "zero_balance" ? "" : initialView.balance.toFixed(2)),
+      (initialView.state === "zero_balance"
+        ? ""
+        : initialView.balance.toFixed(2)),
   );
   const prefill = customerPrefill(initialView);
   const receiptForm = useReceiptForm(
@@ -148,7 +152,7 @@ export function CollectionScreen({
 
   const check = checkCollectionAmount(view, amountText);
   const mode = view.state === "overpaid" ? null : check.mode;
-  const shownAmountError = amountError || (touched ? (check.error ?? "") : "");
+  const shownAmountError = amountError || (touched ? check.error ?? "" : "");
   const emit = mode === "emit";
   const twoStep = !emit;
   const zeroTotal = view.total === 0;
@@ -159,11 +163,7 @@ export function CollectionScreen({
     canCollectCash,
   );
   const canSubmit =
-    !busy &&
-    !uncertain &&
-    !!cashShift &&
-    mode !== null &&
-    (emit || !!method);
+    !busy && !uncertain && !!cashShift && mode !== null && (emit || !!method);
   const footer = collectionFooter({
     mode,
     methodLabel: method ? PAYMENT_LABELS[method] : null,
@@ -175,7 +175,10 @@ export function CollectionScreen({
   // Un pedido que pasa de «Por emitir comprobante» a tener saldo vuelve a pedir el monto.
   const previousState = useRef(view.state);
   useEffect(() => {
-    if (previousState.current === "zero_balance" && view.state !== "zero_balance")
+    if (
+      previousState.current === "zero_balance" &&
+      view.state !== "zero_balance"
+    )
       setAmountText(view.balance.toFixed(2));
     previousState.current = view.state;
   }, [view.state, view.balance]);
@@ -189,7 +192,10 @@ export function CollectionScreen({
     try {
       const response = await actions.load(view.id);
       if (response.success) setView(response.data);
-      else setFeedback((current) => (current ? { ...current, gone: true } : current));
+      else
+        setFeedback((current) =>
+          current ? { ...current, gone: true } : current,
+        );
     } catch {
       // Se conserva lo que había: el próximo intento volverá a decidir en el servidor.
     }
@@ -217,7 +223,11 @@ export function CollectionScreen({
     }
     const kind: AttemptKind = emit ? "emit" : "collect";
     // Un reenvío del mismo intento reutiliza su `collectionId`; un rechazo definitivo lo renueva.
-    const current = (attempt.current = attemptFor(attempt.current, kind, newId));
+    const current = (attempt.current = attemptFor(
+      attempt.current,
+      kind,
+      newId,
+    ));
 
     busyRef.current = true;
     setBusy(true);
@@ -260,7 +270,10 @@ export function CollectionScreen({
         setUncertain(current);
         setMessage(emit ? UNCERTAIN_EMIT_MESSAGE : UNCERTAIN_COLLECT_MESSAGE);
       } else {
-        const failure = response as Extract<CollectionResponse, { success: false }>;
+        const failure = response as Extract<
+          CollectionResponse,
+          { success: false }
+        >;
         const next = describeCollectionFailure(failure, {
           kind,
           attemptedAmount: amount,
@@ -463,10 +476,7 @@ export function CollectionScreen({
             </div>
 
             {view.hasClosedShiftAbonos && !emit ? (
-              <p
-                role="note"
-                className="rounded-lg border bg-muted p-3 text-sm"
-              >
+              <p role="note" className="rounded-lg border bg-muted p-3 text-sm">
                 {CLOSED_SHIFT_ABONOS_NOTICE}
               </p>
             ) : null}
@@ -487,11 +497,12 @@ export function CollectionScreen({
                     setTouched(true);
                   }}
                   aria-invalid={!!shownAmountError}
-                  aria-describedby={
-                    [shownAmountError ? "collect-amount-error" : "", "collect-mode-note"]
-                      .filter(Boolean)
-                      .join(" ")
-                  }
+                  aria-describedby={[
+                    shownAmountError ? "collect-amount-error" : "",
+                    "collect-mode-note",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                 />
                 {shownAmountError ? (
                   <p
@@ -571,9 +582,19 @@ export function CollectionScreen({
                 Caja receptora · {cashShift.name}
               </p>
             )}
+          </div>
 
+          <footer
+            className={cn(
+              styles.footer,
+              "sticky bottom-0 flex flex-col gap-3 border-t bg-card px-4 py-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:px-6 md:rounded-b-xl md:border",
+            )}
+          >
             {message || feedback || uncertain ? (
-              <div role="alert" className="flex flex-col items-start gap-3">
+              <div
+                role="alert"
+                className="flex max-h-48 flex-col items-start gap-3 overflow-y-auto rounded-lg border border-destructive/40 p-3"
+              >
                 {feedback ? (
                   <p className="text-sm text-destructive">{feedback.message}</p>
                 ) : null}
@@ -590,7 +611,10 @@ export function CollectionScreen({
                   <p className="text-sm text-destructive">{message}</p>
                 ) : null}
                 {feedback?.openCashShiftLink ? (
-                  <Link href="/dashboard/cash_shifts" className="text-sm underline">
+                  <Link
+                    href="/dashboard/cash_shifts"
+                    className="text-sm underline"
+                  >
                     Ir a Caja chica
                   </Link>
                 ) : null}
@@ -630,7 +654,9 @@ export function CollectionScreen({
                     onClick={() => {
                       setFeedback(null);
                       formRef.current
-                        ?.querySelector<HTMLButtonElement>('button[type="submit"]')
+                        ?.querySelector<HTMLButtonElement>(
+                          'button[type="submit"]',
+                        )
                         ?.focus();
                     }}
                   >
@@ -651,14 +677,6 @@ export function CollectionScreen({
                 ) : null}
               </div>
             ) : null}
-          </div>
-
-          <footer
-            className={cn(
-              styles.footer,
-              "sticky bottom-0 flex flex-col gap-3 border-t bg-card px-4 py-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:px-6 md:rounded-b-xl md:border",
-            )}
-          >
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-sm font-bold">{footer.label}</p>

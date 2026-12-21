@@ -5,10 +5,7 @@ import Link from "next/link";
 import { printOrderReceipt } from "@/printing/print-order-receipt";
 import { Button } from "@/shared/components/ui/button";
 import type { CollectibleOrderView } from "@/order/collection-schema";
-import {
-  CollectionScreen,
-  type CollectionActions,
-} from "./collection-screen";
+import { CollectionScreen, type CollectionActions } from "./collection-screen";
 
 type ScreenProps = Omit<
   React.ComponentProps<typeof CollectionScreen>,

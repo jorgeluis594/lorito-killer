@@ -15,11 +15,7 @@ import {
   collectibleRowAction,
 } from "@/order/use-cases/describe-collectible-list";
 import { CollectibleStateBadge } from "./collectible-state";
-import {
-  collectHref,
-  orderDetailHref,
-  type PendingOrdersQuery,
-} from "./links";
+import { collectHref, orderDetailHref, type PendingOrdersQuery } from "./links";
 
 const NO_SELLER = "Sin vendedor asignado";
 const NO_CUSTOMER = "Sin cliente";
@@ -33,9 +29,7 @@ function RowAction({
 }) {
   const action = collectibleRowAction(row);
   if (action.kind === "none")
-    return (
-      <span className="text-sm text-muted-foreground">{action.note}</span>
-    );
+    return <span className="text-sm text-muted-foreground">{action.note}</span>;
   return (
     <Button asChild variant={action.kind === "emit" ? "outline" : "default"}>
       <Link href={collectHref(row.id, "list", query)}>{action.label}</Link>
@@ -146,7 +140,8 @@ export function PendingOrderCards({
                 {row.customerName ?? NO_CUSTOMER}
               </p>
               <p className="text-xs text-muted-foreground">
-                {row.sellerName ?? NO_SELLER} · {localizeOnlyDate(row.createdAt)}
+                {row.sellerName ?? NO_SELLER} ·{" "}
+                {localizeOnlyDate(row.createdAt)}
               </p>
             </div>
             <div className="shrink-0 text-right">

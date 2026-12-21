@@ -74,7 +74,9 @@ describe("lista de Pedidos por cobrar", () => {
     expect(content).toContain("Sin vendedor asignado");
     expect(content).toContain("Saldo por cobrar S/ 978.00 · 1 pedido");
     expect(content).not.toContain("Tienda Web");
-    expect(html).toMatch(/<a[^>]*href="\/dashboard\/orders\/order-1\?from=pending_orders"[^>]*>web-1001/);
+    expect(html).toMatch(
+      /<a[^>]*href="\/dashboard\/orders\/order-1\?from=pending_orders"[^>]*>web-1001/,
+    );
   });
 
   test("el resumen separa saldo por cobrar, abonos sin saldar y pagado de más", () => {
@@ -90,15 +92,23 @@ describe("lista de Pedidos por cobrar", () => {
   test("el resumen muestra tres líneas y la columna Saldo con S/ 0.00 y —", () => {
     const html = list(listResult(mixedRows()));
     const table = html.slice(html.indexOf("<table"), html.indexOf("</table>"));
-    const cells = [...table.matchAll(/<td[^>]*tabular-nums[^>]*>([^<]*)<\/td>/g)].map(
-      (m) => m[1].replace(/\u00a0/g, " "),
-    );
+    const cells = [
+      ...table.matchAll(/<td[^>]*tabular-nums[^>]*>([^<]*)<\/td>/g),
+    ].map((m) => m[1].replace(/\u00a0/g, " "));
     // Total, Pagado y Saldo de cada fila.
     expect(cells).toEqual([
-      "S/ 978.00", "S/ 0.00", "S/ 978.00",
-      "S/ 978.00", "S/ 400.00", "S/ 578.00",
-      "S/ 400.00", "S/ 400.00", "S/ 0.00",
-      "S/ 350.00", "S/ 400.00", "—",
+      "S/ 978.00",
+      "S/ 0.00",
+      "S/ 978.00",
+      "S/ 978.00",
+      "S/ 400.00",
+      "S/ 578.00",
+      "S/ 400.00",
+      "S/ 400.00",
+      "S/ 0.00",
+      "S/ 350.00",
+      "S/ 400.00",
+      "—",
     ]);
     expect(cells).toContain("—");
     expect(cells).toContain("S/ 0.00");
@@ -110,15 +120,32 @@ describe("lista de Pedidos por cobrar", () => {
     expect(content).toContain("Emitir comprobante");
     expect(content).toContain("Pagado de más: S/ 50.00");
     expect(content).toContain("No cobrar · avisa al administrador");
-    const html = list(listResult([row({ id: "o", state: "overpaid", paid: 400, total: 350, balance: -50 })]));
+    const html = list(
+      listResult([
+        row({
+          id: "o",
+          state: "overpaid",
+          paid: 400,
+          total: 350,
+          balance: -50,
+        }),
+      ]),
+    );
     expect(html).not.toContain("/collect");
   });
 
   test("un mozo no ve pagos, saldo ni Cobrar: la lista exige payments:create y no se renderiza sin él", async () => {
-    const { routePermissions } = await import("@/authorization/route-permissions");
+    const { routePermissions } = await import(
+      "@/authorization/route-permissions"
+    );
     const { hasPermission } = await import("@/authorization/helpers");
-    const entry = routePermissions.find((r) => r.path === "/dashboard/pending_orders")!;
-    expect(entry.permission).toEqual({ resource: "payments", action: "create" });
+    const entry = routePermissions.find(
+      (r) => r.path === "/dashboard/pending_orders",
+    )!;
+    expect(entry.permission).toEqual({
+      resource: "payments",
+      action: "create",
+    });
     expect(hasPermission("WAITER", "payments", "create")).toBe(false);
     expect(hasPermission("SELLER", "payments", "create")).toBe(true);
   });
@@ -133,9 +160,9 @@ describe("lista de Pedidos por cobrar", () => {
     expect(text(list(listResult([])))).toContain(
       "No hay pedidos por cobrar. Aquí aparecen los pedidos de Tienda Web pendientes de pago o de comprobante",
     );
-    expect(
-      text(list(listResult([]), { integrationName: null })),
-    ).toContain("los pedidos de la integración externa pendientes");
+    expect(text(list(listResult([]), { integrationName: null }))).toContain(
+      "los pedidos de la integración externa pendientes",
+    );
   });
 
   test("sin resultados nombra la búsqueda y ofrece Limpiar búsqueda", () => {
@@ -170,9 +197,15 @@ describe("lista de Pedidos por cobrar", () => {
   });
 
   test("en el celular hay Cargar más solo si faltan pedidos", () => {
-    const rows = Array.from({ length: 20 }, (_, i) => row({ id: `o${i}`, externalRef: `web-${i}` }));
-    expect(text(list(listResult(rows, { totalRows: 45 })))).toContain("Cargar más");
-    expect(text(list(listResult(rows.slice(0, 3))))).not.toContain("Cargar más");
+    const rows = Array.from({ length: 20 }, (_, i) =>
+      row({ id: `o${i}`, externalRef: `web-${i}` }),
+    );
+    expect(text(list(listResult(rows, { totalRows: 45 })))).toContain(
+      "Cargar más",
+    );
+    expect(text(list(listResult(rows.slice(0, 3))))).not.toContain(
+      "Cargar más",
+    );
   });
 });
 
@@ -181,7 +214,9 @@ describe("pantalla de cobro", () => {
     const content = text(collect(partialView(), { initialAmount: "400.00" }));
     expect(content).toContain("Saldo después del abono: S/ 178.00");
     expect(content).toContain("Registrar abono · S/ 400.00");
-    expect(content).toContain("Es un abono: no emite comprobante ni descuenta stock");
+    expect(content).toContain(
+      "Es un abono: no emite comprobante ni descuenta stock",
+    );
     expect(content).not.toContain("Confirmar pago");
   });
 
@@ -200,7 +235,9 @@ describe("pantalla de cobro", () => {
     expect(abono).not.toContain('aria-label="Comprobante"');
     const settle = collect(partialView());
     expect(settle).toContain('aria-label="Comprobante"');
-    expect(text(settle)).toContain("Salda el pedido: se emitirá el comprobante y se descontará el stock");
+    expect(text(settle)).toContain(
+      "Salda el pedido: se emitirá el comprobante y se descontará el stock",
+    );
     expect(text(settle)).toContain("Pago final");
     expect(text(settle)).toContain("Confirmar pago · S/ 578.00");
   });
@@ -223,7 +260,11 @@ describe("pantalla de cobro", () => {
   });
 
   test("un pedido con abonos de cajas ya cerradas muestra el aviso y deja cobrar", () => {
-    const html = collect(partialView().hasClosedShiftAbonos ? partialView() : { ...partialView(), hasClosedShiftAbonos: true });
+    const html = collect(
+      partialView().hasClosedShiftAbonos
+        ? partialView()
+        : { ...partialView(), hasClosedShiftAbonos: true },
+    );
     expect(text(html)).toContain(
       "Este pedido tiene abonos de cajas ya cerradas. Confirma con el cliente lo pagado antes de cobrar",
     );
@@ -260,16 +301,29 @@ describe("pantalla de cobro", () => {
   });
 
   test("con total 0.00 boleta y factura quedan deshabilitadas", () => {
-    const view = orderView({ total: 0, paid: 0, balance: 0, state: "zero_balance", lines: [] });
+    const view = orderView({
+      total: 0,
+      paid: 0,
+      balance: 0,
+      state: "zero_balance",
+      lines: [],
+    });
     const html = collect(view);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Boleta/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Factura/);
-    expect(text(html)).toContain("Un comprobante electrónico no puede ser de S/ 0.00");
+    expect(text(html)).toContain(
+      "Un comprobante electrónico no puede ser de S/ 0.00",
+    );
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Nota de venta/);
   });
 
   test("oculta Cobrar en un pedido pagado de más y explica qué hacer", () => {
-    const view = orderView({ total: 350, paid: 400, balance: -50, state: "overpaid" });
+    const view = orderView({
+      total: 350,
+      paid: 400,
+      balance: -50,
+      state: "overpaid",
+    });
     const html = collect(view);
     const content = text(html);
     expect(content).toContain("Pagado de más: S/ 50.00");
@@ -291,7 +345,9 @@ describe("pantalla de cobro", () => {
   test("una emisión sin respuesta ofrece Consultar estado del comprobante", () => {
     const view = orderView({ paid: 978, balance: 0, state: "zero_balance" });
     const content = text(
-      collect(view, { initialUncertain: { kind: "emit", collectionId: "c-2" } }),
+      collect(view, {
+        initialUncertain: { kind: "emit", collectionId: "c-2" },
+      }),
     );
     expect(content).toContain(
       "No sabemos si el comprobante se emitió. Consulta antes de volver a emitir",
@@ -300,18 +356,30 @@ describe("pantalla de cobro", () => {
   });
 
   test("la flecha vuelve al origen y conserva la consulta de la lista", () => {
-    const fromList = collect(partialView(), { listQuery: { search: "web", page: 2 } });
+    const fromList = collect(partialView(), {
+      listQuery: { search: "web", page: 2 },
+    });
     expect(fromList).toContain('aria-label="Volver a Pedidos por cobrar"');
-    expect(fromList).toContain('href="/dashboard/pending_orders?search=web&amp;page=2"');
+    expect(fromList).toContain(
+      'href="/dashboard/pending_orders?search=web&amp;page=2"',
+    );
     const fromDetail = collect(partialView(), { origin: "detail" });
     expect(fromDetail).toContain('aria-label="Volver al pedido"');
   });
 
   test("las pantallas de resultado dicen Abono registrado, Pago confirmado y Comprobante emitido", () => {
-    const show = (result: React.ComponentProps<typeof CollectionResultView>["result"]) =>
+    const show = (
+      result: React.ComponentProps<typeof CollectionResultView>["result"],
+    ) =>
       text(
         renderToStaticMarkup(
-          <CollectionResultView result={result} total={978} methodLabel="Yape / Plin" listQuery={{}} print={vi.fn()} />,
+          <CollectionResultView
+            result={result}
+            total={978}
+            methodLabel="Yape / Plin"
+            listQuery={{}}
+            print={vi.fn()}
+          />,
         ),
       );
     const abono = show(abonoResult);
@@ -321,11 +389,23 @@ describe("pantalla de cobro", () => {
     expect(abono).toContain("Ver pedido");
     expect(abono).not.toContain("Imprimir Comprobante");
 
-    const settled = show({ kind: "settled", orderId: "o", documentId: "d", documentType: "receipt", total: 978 });
+    const settled = show({
+      kind: "settled",
+      orderId: "o",
+      documentId: "d",
+      documentType: "receipt",
+      total: 978,
+    });
     expect(settled).toContain("Pago confirmado");
     expect(settled).toContain("Imprimir Comprobante");
 
-    const emitted = show({ kind: "emitted", orderId: "o", documentId: "d", documentType: "receipt", total: 978 });
+    const emitted = show({
+      kind: "emitted",
+      orderId: "o",
+      documentId: "d",
+      documentType: "receipt",
+      total: 978,
+    });
     expect(emitted).toContain("Comprobante emitido");
     expect(emitted).toContain("Imprimir Comprobante");
   });

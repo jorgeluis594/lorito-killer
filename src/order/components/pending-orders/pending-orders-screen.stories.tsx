@@ -1,11 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { PendingOrdersScreen } from "./pending-orders-screen";
-import {
-  listResult,
-  mixedRows,
-  row,
-} from "./pending-orders.fixtures";
+import { listResult, mixedRows, row } from "./pending-orders.fixtures";
 
 const base = {
   initialQuery: { search: "", state: "all" as const, page: 1 },
@@ -21,7 +17,10 @@ const meta = {
   args: {
     ...base,
     initialResult: listResult(mixedRows()),
-    loadOrders: fn(async () => ({ success: true as const, data: listResult(mixedRows()) })),
+    loadOrders: fn(async () => ({
+      success: true as const,
+      data: listResult(mixedRows()),
+    })),
   },
 } satisfies Meta<typeof PendingOrdersScreen>;
 export default meta;

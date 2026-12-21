@@ -233,7 +233,11 @@ export function describeCollectionFailure(
     case "zero_balance":
       return { message: failure.message, offerEmit: true, reload };
     case "already_paid":
-      return { message: failure.message, documentId: failure.documentId, reload };
+      return {
+        message: failure.message,
+        documentId: failure.documentId,
+        reload,
+      };
     case "no_cash_shift":
       return { message: failure.message, openCashShiftLink: true, reload };
     case "stock":

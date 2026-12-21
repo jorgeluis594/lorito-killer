@@ -9,7 +9,10 @@ import {
 
 const lookup = fn(async () => ({
   success: true as const,
-  data: { legalName: "Distribuidora Andina S.A.C.", address: "Av. Los Pinos 123" },
+  data: {
+    legalName: "Distribuidora Andina S.A.C.",
+    address: "Av. Los Pinos 123",
+  },
 }));
 
 function Example({
@@ -33,7 +36,8 @@ function Example({
           ? undefined
           : {
               documentType: documentType === "invoice" ? "RUC" : "DNI",
-              documentNumber: documentType === "invoice" ? "20123456789" : "45678912",
+              documentNumber:
+                documentType === "invoice" ? "20123456789" : "45678912",
               legalName: "Rosa Quispe",
               address: "",
             },

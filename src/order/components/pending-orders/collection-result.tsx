@@ -7,7 +7,11 @@ import { Button } from "@/shared/components/ui/button";
 import { formatPrice } from "@/lib/utils";
 import type { CollectionResult } from "@/order/collection-schema";
 import { METHOD_LABELS } from "@/order/use-cases/describe-collection";
-import { orderDetailHref, pendingOrdersHref, type PendingOrdersQuery } from "./links";
+import {
+  orderDetailHref,
+  pendingOrdersHref,
+  type PendingOrdersQuery,
+} from "./links";
 
 export type PrintReceipt = (
   orderId: string,
@@ -51,7 +55,7 @@ export function CollectionResultView({
         : "El comprobante está emitido. No se registró un pago nuevo.";
   const medium =
     result.kind === "abono"
-      ? (METHOD_LABELS[result.method] ?? methodLabel)
+      ? METHOD_LABELS[result.method] ?? methodLabel
       : methodLabel;
 
   async function reprint() {
@@ -62,7 +66,7 @@ export function CollectionResultView({
       const response = await print(result.orderId);
       setPrintStatus(
         response.success
-          ? (response.message ?? "Comprobante enviado a impresión.")
+          ? response.message ?? "Comprobante enviado a impresión."
           : "No se pudo imprimir; puedes reintentar con «Imprimir Comprobante»",
       );
     } catch {
