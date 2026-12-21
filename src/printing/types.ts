@@ -85,6 +85,10 @@ export type ReceiptPrintData = {
       productId?: string; // ausente en la línea de envío
       sku?: string;
       name: string;
+      /** Texto libre de la integración; va bajo el nombre. */
+      description?: string | null;
+      /** Sublíneas «· Extra queso   + S/ 3.00»; ausente en tickets viejos. */
+      modifiers?: Array<{ text: string; cost: string | null }>;
       quantity: number;
       unitType: UnitType;
       unitPrice: number;

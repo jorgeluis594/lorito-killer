@@ -117,6 +117,8 @@ export const buildReceiptPrintData = ({
       productId: item.productId,
       sku: item.sku,
       name: item.name,
+      description: item.description,
+      modifiers: item.modifiers,
       quantity: item.quantity,
       unitType: item.unitType,
       unitPrice: item.unitPrice,

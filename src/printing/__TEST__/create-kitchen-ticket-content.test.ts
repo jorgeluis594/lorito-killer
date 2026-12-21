@@ -134,3 +134,62 @@ describe("createKitchenTicketContent", () => {
     );
   });
 });
+
+describe("comanda con modificadores", () => {
+  const withItem = (item: KitchenTicketContentInput["items"][number]) => ({
+    ...base,
+    items: [item],
+  });
+
+  test("la comanda muestra los modificadores bajo el plato sin importes y la nota después como Obs", () => {
+    const lines = texts(
+      withItem({
+        productName: "Hamburguesa clásica",
+        quantity: 2,
+        notes: "sin cebolla",
+        modifiers: [
+          { modifierName: "Punto de cocción", optionName: "Bien cocido", quantity: 1 },
+          { modifierName: "Extra queso", optionName: null, quantity: 2 },
+          { modifierName: "Salsas", optionName: "Mayonesa", quantity: 1 },
+          { modifierName: "Salsas", optionName: "Ají", quantity: 1 },
+        ],
+      }),
+    );
+    const start = lines.indexOf("2 x Hamburguesa clásica");
+    expect(lines.slice(start, start + 6)).toEqual([
+      "2 x Hamburguesa clásica",
+      "  · Punto de cocción: Bien cocido",
+      "  · Extra queso ×2",
+      "  · Salsas: Mayonesa, Ají",
+      "  Obs: sin cebolla",
+      "---",
+    ]);
+  });
+
+  test("nunca lleva importes ni signos de costo", () => {
+    const text = texts(
+      withItem({
+        productName: "Hamburguesa clásica",
+        quantity: 1,
+        modifiers: [
+          { modifierName: "Extra queso", optionName: null, quantity: 1 },
+        ],
+      }),
+    ).join("\n");
+    expect(text).not.toMatch(/S\/|\+ |−/);
+  });
+
+  test("un snapshot sin modificadores se imprime como antes", () => {
+    const old = withItem({ productName: "Lomo", quantity: 2, notes: "Sin cebolla" });
+    const withEmpty = withItem({
+      productName: "Lomo",
+      quantity: 2,
+      notes: "Sin cebolla",
+      modifiers: [],
+    });
+    expect(texts(old)).toEqual(texts(withEmpty));
+    expect(texts(old)).toContain("2 x Lomo");
+    expect(texts(old).join("\n")).not.toContain("·");
+  });
+});
+

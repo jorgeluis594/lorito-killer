@@ -31,7 +31,12 @@ import { formatInTimeZone } from "date-fns-tz";
 import { div, errorResponse } from "@/lib/utils";
 import { update as updateDocument } from "@/document/db_repository";
 import { isInvoice, isReceipt } from "@/document/utils";
-import { buildDocumentLines, type DocumentLine } from "@/document/document-lines";
+import {
+  buildDocumentLines,
+  documentItemText,
+  truncateDocumentItemText,
+  type DocumentLine,
+} from "@/document/document-lines";
 
 const url = process.env.FACTPRO_URL;
 
@@ -184,7 +189,7 @@ const lineToDocumentItem = (line: DocumentLine): FactproDocumentItem => {
   const item: FactproDocumentItem = {
     unidad: line.unit,
     codigo: line.sku || "",
-    descripcion: line.name,
+    descripcion: truncateDocumentItemText(documentItemText(line)),
     cantidad: line.quantity,
     valor_unitario: line.unitPrice,
     precio_unitario: line.unitPrice,

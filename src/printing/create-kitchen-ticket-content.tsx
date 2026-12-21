@@ -3,6 +3,7 @@ import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { describeSaleLineModifiers } from "@/modifier/components/sale-line-modifiers";
 
 export type KitchenTicketContentInput = {
   ticketId: string;
@@ -87,6 +88,22 @@ export function kitchenTicketLines(
     lines.push({ text: `${item.quantity} x ${item.productName}`, bold: true });
     if (item.cancelledQuantity)
       lines.push({ text: `${item.cancelledQuantity} cancelado(s)` });
+    // Sin costos: `provided` hace que el describidor no calcule importes.
+    for (const row of describeSaleLineModifiers(
+      (item.modifiers ?? []).map((modifier, index) => ({
+        modifierId: null,
+        optionId: null,
+        modifierName: modifier.modifierName,
+        optionName: modifier.optionName,
+        quantity: modifier.quantity,
+        cost: 0,
+        modifierExternalRef: null,
+        optionExternalRef: null,
+        sortOrder: index,
+      })),
+      "provided",
+    ))
+      lines.push({ text: `  · ${row.text}` });
     if (item.notes) lines.push({ text: `  Obs: ${item.notes}` });
   }
 
