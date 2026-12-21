@@ -1,73 +1,50 @@
-# Modificadores de producto y API de integraciones
+# Modificadores de producto
 
-Diseño de los modificadores de producto y de la API de integraciones. Cubre dos usos con un solo modelo:
-restaurante (el ERP suma el costo de lo elegido al precio del producto) y una integración externa que
-fija el precio unitario (el ERP lo respeta). Todo lleva `companyId`.
+Modificadores de producto en el ERP: el modelo, cómo guarda cada línea lo elegido, la identidad de la línea, la regla de precio, el catálogo, la ficha de producto, el selector al vender y cómo se ven las líneas en cada superficie. Cubre dos usos con un solo modelo: el restaurante (el ERP suma el costo de lo elegido al precio del producto) y una integración externa que fija el precio unitario (el ERP lo respeta). Todo lleva `companyId`.
 
-Está aprobado pero **todavía no está implementado**: el esquema, las rutas y las pantallas de este documento
-no existen aún en el código. Lo que el ERP aún debe decidir está en «Decisiones pendientes del ERP» (§12).
+El contrato de la API para el cliente externo está en [`api-integraciones.md`](api-integraciones.md) (y su OpenAPI, [`api-integraciones.openapi.yaml`](api-integraciones.openapi.yaml)). El cobro en partes de los pedidos que crea la integración está en [`pedidos-por-cobrar.md`](pedidos-por-cobrar.md).
 
 ## Contexto y principio
 
-**El ERP no conoce el dominio de ningún cliente.** Para el ERP existen productos, **modificadores**,
-**opciones** y **costos**; nada más. Una integración externa (otra aplicación, en otro repositorio) es
-un cliente más de su API, identificado por un token fijo. El modelo, las rutas, la UI y los
-mensajes de este documento hablan solo de modificador, opción y costo. Los datos propios de un cliente
-aparecen únicamente en los ejemplos, marcados como tales.
+**El ERP no conoce el dominio de ningún cliente.** Para el ERP existen productos, **modificadores**, **opciones** y **costos**; nada más. Una integración externa (otra aplicación, en otro repositorio) es un cliente más de su API, identificado por un token fijo. El modelo, las rutas, la UI y los mensajes hablan solo de modificador, opción, costo e integración. Los ejemplos de este documento son datos ficticios: un restaurante con «Hamburguesa clásica», «Limonada» y «Combo familiar», y una integración llamada «Tienda Web».
 
-Un pedido creado por la integración es una venta normal y **sigue el flujo que el ERP ya tiene**: el
-cajero lo cobra en la caja abierta del día, desde el ERP, y el comprobante se emite con el flujo normal.
-Lo que el cliente escribe se reduce a tres cosas: sincronizar modificadores, crear el pedido con sus
-líneas y modificadores, y reemplazar las líneas cuando hay una revisión nueva. Los pagos no entran por la
-API: el cliente solo los lee, por sus propios medios de solo lectura.
+Un pedido creado por la integración es una venta normal y **sigue el flujo que el ERP ya tiene**: el cajero lo cobra en la caja abierta desde el ERP y el comprobante se emite con el flujo normal. La integración escribe tres cosas: sincroniza modificadores, crea el pedido con sus líneas y modificadores, y reemplaza las líneas cuando hay una revisión nueva. Los pagos no entran por la API.
 
-Por ahora hay **una sola integración y una sola empresa**, configuradas con variables de entorno del ERP
-(§3). No hay tablas de clientes de API, permisos ni alcance por cliente.
+Hay **una sola integración y una sola empresa**, configuradas con variables de entorno del ERP (§3). No hay tablas de clientes de API, permisos ni alcance por cliente.
 
-El contrato de la API para el cliente externo está en [`api-integraciones.md`](api-integraciones.md)
-(y su OpenAPI, [`api-integraciones.openapi.yaml`](api-integraciones.openapi.yaml)); este documento es el
-diseño del ERP. Contexto previo: [`product-mvp-restaurante.md`](product-mvp-restaurante.md) y
-[`tech-validation-restaurante.md`](tech-validation-restaurante.md).
+## 1. Resumen
 
-## 1. Resumen de la recomendación
-
-| Tema | Recomendación | Razón en una línea |
+| Tema | Decisión | Razón |
 | --- | --- | --- |
 | Concepto | **Modificador** (nombre libre) con **opciones** opcionales; todo tiene **costo** (cero o negativo incluidos) | Cubre «Extra queso +3.00», «Punto de cocción» con opciones y cualquier cosa que un cliente quiera mostrar |
 | Modificador sin opciones | **Opción implícita**: el costo vive siempre en una opción, y el modificador sin opciones tiene una única opción oculta | Una sola ruta de elección, validación, copia y huella; el costo nunca está en dos lugares (§3) |
 | Estructura | **Modificadores reutilizables** asignados a productos (`Modifier` + `ModifierOption` + `ProductModifier`) | «Por producto» es el caso particular de un modificador asignado a un solo producto; lo contrario obliga a duplicar |
-| Precio de la línea | `OrderItem.productPrice` sigue siendo el **precio unitario final** | Descuentos, rondas, cancelaciones y totales ya calculan con ese campo y no cambian |
+| Precio de la línea | `OrderItem.productPrice` es el **precio unitario final** | Descuentos, rondas, cancelaciones y totales ya calculan con ese campo y no cambian |
 | Copia en la venta | `OrderItemModifier` con nombre y costo congelados | Un cambio posterior en el catálogo no altera pedidos viejos |
-| Nota libre | `OrderItem.notes` **no cambia**; convive con los modificadores | La nota es texto sin costo; el modificador es estructurado y con costo (§4) |
+| Nota libre | `OrderItem.notes` convive con los modificadores | La nota es texto sin costo; el modificador es estructurado y con costo (§4) |
 | Identidad de la línea | `productId` + `modifiersKey` (huella de las opciones elegidas) | El mismo producto con otras opciones es otra línea |
-| Origen de una fila | `externalRef` no nulo = la fila la gestiona la integración externa (sin FK a un cliente ni booleano aparte) | Una sola fuente de verdad: no hay estados incoherentes (marca sin referencia, o al revés) |
-| Edición de lo gestionado | **Bloquear en el servidor** a los usuarios; solo la edita la integración | Evita sobrescrituras silenciosas |
-| Autenticación | Token fijo en `INTEGRATION_API_TOKEN` y empresa única en `INTEGRATION_COMPANY_ID` (variables de entorno del ERP) | Una sola integración y una sola empresa; sin tablas de clientes ni permisos (§3) |
-| Rutas | API genérica `/api/integrations/v1` con tres escrituras, idempotentes por `referenciaExterna` | Un reintento nunca duplica |
-| Precio por la API | La API siempre respeta `precioUnitario`; el ERP no calcula precios por ella | El cliente es dueño de su regla de precio; el cálculo por catálogo es solo del POS (§6) |
-| Cobro y comprobante | Flujo normal del ERP, no la API | Un pedido de API debe cobrarse y facturarse igual que uno del POS; el código de hoy no lo permite todavía (§7.4) |
+| Origen de una fila | `externalRef` no nulo = la fila la gestiona la integración (sin FK a un cliente ni booleano aparte) | Una sola fuente de verdad: no hay estados incoherentes |
+| Edición de lo gestionado | **Bloqueada en el servidor** para los usuarios; solo la edita la integración | Evita sobrescrituras silenciosas |
+| Autenticación | Token fijo en `INTEGRATION_API_TOKEN` y empresa única en `INTEGRATION_COMPANY_ID` | Una sola integración y una sola empresa |
+| Precio por la API | La API siempre respeta `precioUnitario`; el ERP no calcula precios por ella y solo verifica el total | El cliente es dueño de su regla de precio; el cálculo por catálogo es solo de las ventas con sesión (§6) |
+| Cobro y comprobante | Flujo del ERP, no la API, con abonos y saldo ([`pedidos-por-cobrar.md`](pedidos-por-cobrar.md)) | Un pedido de API se cobra y factura igual que uno del POS |
 | Unidad de la opción | Sin unidad: `quantity` entera, sin `unitType` | Los modificadores no se pesan ni descuentan stock (§4) |
 
 ## 2. Por producto o modificadores reutilizables
-
-El founder cree que los modificadores deben ser por producto. Comparación:
 
 | Criterio | Por producto | Reutilizables |
 | --- | --- | --- |
 | Un cliente que vende todo con un solo producto | Equivalente | Equivalente: sus modificadores se asignan a ese producto |
 | Restaurante | «Punto de cocción» o «Extra queso» se vuelven a crear en cada plato (decenas de copias que se editan una a una) | Se crea una vez y se asigna a N platos; un cambio de costo se hace en un lugar |
 | Sincronización de un cliente | Tendría que conocer cada producto y enviar una copia por producto | Se sincroniza el modificador una vez y se asigna a los productos que quiera |
-| Modelo | Una tabla menos | Una tabla puente más (`ProductModifier`), que los documentos del restaurante ya esbozan |
+| Modelo | Una tabla menos | Una tabla puente más (`ProductModifier`) |
 | Excepción de un plato | Natural | Se asignan solo los modificadores que aplican; si una opción necesita otro costo, se crea otro modificador |
 
-**Recomendación: modificadores reutilizables.** Cubre el caso por producto sin pérdida y evita
-duplicación en el restaurante. El costo es una tabla puente; la duplicación crece con el catálogo y la
-tabla no. Alternativa rechazada: modificadores propios de cada producto (una fila por producto).
+**Decisión: modificadores reutilizables.** Cubre el caso por producto sin pérdida y evita duplicación en el restaurante. Alternativa rechazada: modificadores propios de cada producto (una fila por producto).
 
-## 3. Modelo de datos en `public`
+## 3. Modelo de datos
 
-Todo cambio es **aditivo**: tablas nuevas y columnas nuevas nulas o con valor por defecto. No se cambia
-ninguna columna existente, para no romper a quien lee `public` por vistas.
+Los modelos están en [`prisma/schema.prisma`](../prisma/schema.prisma): `Modifier`, `ModifierOption`, `ProductModifier`, `OrderItemModifier` y el enum `PriceSource` (`CATALOG`: el ERP calcula el precio desde el catálogo; `PROVIDED`: el cliente de API fijó el precio unitario). Todos los cambios fueron aditivos: tablas nuevas y columnas nuevas nulas o con valor por defecto, para no romper a quien lee `public` por vistas.
 
 Vocabulario del modelo, la API y la UI:
 
@@ -77,260 +54,109 @@ Vocabulario del modelo, la API y la UI:
 | Opción de un modificador | `ModifierOption` | `opcion` | «Opción» |
 | Importe que suma o resta | `cost` | `costo` | «Costo» |
 
-El importe se llama `cost` en todo el modelo.
+| Modelo | Qué guarda |
+| --- | --- |
+| `Modifier` | Nombre libre, `minSelect` (opciones distintas como mínimo; 0 = opcional), `maxSelect` (como máximo; `null` = sin límite; 1 = elección única), `active`, `sortOrder` y `externalRef` |
+| `ModifierOption` | Nombre, `cost` (`Decimal(10, 2)`: cero, positivo o negativo), `implicit` (la opción oculta de un modificador sin opciones, que repite su nombre), `active`, `sortOrder` y `externalRef` (nulo en la implícita) |
+| `ProductModifier` | La asignación de un modificador a un producto, con `sortOrder` (el orden en que se ofrece al vender) y `companyId` redundante para filtrar sin unir tablas |
+| `OrderItemModifier` | La copia de lo elegido en una línea vendida: `modifierName`, `optionName` (nulo si era implícita), `quantity`, `cost` por unidad y las referencias externas; `modifierId` y `optionId` sin clave foránea |
+| `OrderItem` | Gana `modifiersKey` (`""` por defecto), `basePrice`, `priceSource` (`CATALOG` por defecto), `description` (máximo 200), `externalRef` (único por pedido) |
+| `Order` | Gana `externalRef` (único por empresa), `clientRevisionRef`, `clientRevision`, `revisedAt` (última revisión de la integración) y `paidAt` (fecha de venta de un pedido cobrado en partes) |
+| `Payment` | Gana los campos del cobro en partes y de la anulación de abonos ([`pedidos-por-cobrar.md`](pedidos-por-cobrar.md)) |
 
 ### Integración: configuración y marca de lo gestionado
-
-Por ahora hay una sola integración para una sola empresa. No hay tabla de clientes de API, ni permisos, ni
-alta de clientes: la integración se configura con variables de entorno del ERP.
 
 | Variable | Obligatoria | Qué es |
 | --- | --- | --- |
 | `INTEGRATION_API_TOKEN` | Sí | Token Bearer que el ERP espera. Fijo: no expira ni se refresca |
 | `INTEGRATION_COMPANY_ID` | Sí | La única empresa sobre la que opera la integración |
-| `INTEGRATION_NAME` | No | Nombre para la insignia «Gestionado por <nombre>» de la UI; sin ella, «Lo administra una integración externa» |
+| `INTEGRATION_NAME` | No | Nombre para la insignia «Gestionado por <nombre>»; sin ella, «Lo administra una integración externa» |
+
+Las variables se documentan en `.env.example` sin valores y se leen en cada petición.
 
 | Decisión | Razón |
 | --- | --- |
 | El token se compara en tiempo constante (resumen SHA-256 de ambos valores y `timingSafeEqual`) | Una comparación normal filtra por tiempo cuántos caracteres coinciden; comparar resúmenes de igual longitud evita además filtrar el largo del token |
-| Sin `INTEGRATION_API_TOKEN` o sin `INTEGRATION_COMPANY_ID` configurados, **toda ruta responde `503 INTEGRACION_NO_CONFIGURADA`** y no ejecuta nada. Alternativa rechazada: `401` | Un `401` sería idéntico a «token incorrecto» y esconde un error de despliegue; el `503` dice que el servicio no está disponible y que el cliente no debe tocar su token. En ambos casos la ruta nunca queda abierta |
-| El cliente **no envía** `companyId`; el ERP usa `INTEGRATION_COMPANY_ID`. Si el cuerpo trae `companyId` y es distinto, `403 EMPRESA_NO_PERMITIDA` | Con una sola empresa el campo solo tiene un valor válido y es una forma más de fallar. Si se envía igual, un valor distinto nunca se ignora en silencio, que escribiría en otra empresa de la que el cliente cree. Alternativa rechazada: `companyId` obligatorio en el cuerpo; añadirlo después como campo opcional es compatible hacia atrás y quitarlo después no |
-| La fila gestionada por la integración se marca con **`externalRef` no nulo**. Alternativa rechazada: un booleano `managedExternally` más `externalRef` | Una sola columna dice lo mismo: no puede haber marca sin referencia ni referencia sin marca. La restricción única ignora los nulos, así que lo creado en el ERP no choca. El bloqueo es `externalRef IS NOT NULL`, encapsulado en una función única del dominio |
+| Sin `INTEGRATION_API_TOKEN` o sin `INTEGRATION_COMPANY_ID`, **toda ruta responde `503 INTEGRACION_NO_CONFIGURADA`** y no ejecuta nada. Alternativa rechazada: `401` | Un `401` sería idéntico a «token incorrecto» y esconde un error de despliegue; el `503` dice que el servicio no está disponible y que el cliente no debe tocar su token. En ambos casos la ruta nunca queda abierta |
+| El cliente **no envía** `companyId`; el ERP usa `INTEGRATION_COMPANY_ID`. Si el cuerpo trae `companyId` y es distinto, `403 EMPRESA_NO_PERMITIDA` | Con una sola empresa el campo solo tiene un valor válido. Un valor distinto nunca se ignora en silencio, que escribiría en otra empresa de la que el cliente cree. Alternativa rechazada: `companyId` obligatorio; añadirlo después como opcional es compatible hacia atrás y quitarlo no |
+| La fila gestionada por la integración se marca con **`externalRef` no nulo**. Alternativa rechazada: un booleano `managedExternally` más `externalRef` | Una sola columna dice lo mismo: no puede haber marca sin referencia ni referencia sin marca. La restricción única ignora los nulos, así que lo creado en el ERP no choca. El bloqueo es `externalRef IS NOT NULL`, encapsulado en una función única del dominio (`isManagedExternally`, `src/modifier/use-cases/managed.ts`) |
 | Unicidad: modificador y pedido por (`companyId`, `externalRef`); opción por (`modifierId`, `externalRef`); línea por (`orderId`, `externalRef`) | La opción y la línea no necesitan `companyId` para ser únicas: su modificador y su pedido ya lo son por empresa. Dos modificadores pueden repetir la referencia de una opción |
-| Rotación del token: cambiar la variable en el ERP y en el cliente y redesplegar ambos (§10, riesgos) | No hay tabla de tokens que administrar |
-
-### Modificadores
-
-```prisma
-enum PriceSource {
-  CATALOG   // el ERP calcula el precio desde el catálogo
-  PROVIDED  // el cliente de API fijó el precio unitario
-}
-
-model Modifier {
-  id                String            @id @default(uuid())
-  companyId         String
-  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  name              String                              // nombre libre
-  minSelect         Int               @default(0)       // cuántas opciones distintas como mínimo (0 = opcional)
-  maxSelect         Int?                                // como máximo; null = sin límite; 1 = elección única
-  active            Boolean           @default(true)
-  sortOrder         Int               @default(0)
-  externalRef       String?                             // id en la integración; no nulo = lo gestiona la integración
-  options           ModifierOption[]
-  products          ProductModifier[]
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
-
-  @@unique([companyId, externalRef])
-  @@index([companyId, active])
-}
-
-model ModifierOption {
-  id                String    @id @default(uuid())
-  companyId         String
-  modifierId        String
-  modifier          Modifier  @relation(fields: [modifierId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  name              String                              // en una opción implícita repite el nombre del modificador
-  cost              Decimal   @default(0) @db.Decimal(10, 2)   // cero, positivo o negativo
-  implicit          Boolean   @default(false)           // true = modificador sin opciones: su costo
-  active            Boolean   @default(true)
-  sortOrder         Int       @default(0)
-  externalRef       String?                             // id en la integración; nulo en la implícita
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-
-  @@unique([modifierId, externalRef])
-  @@index([companyId, modifierId, active])
-  // En SQL de la migración: índice único parcial, una sola opción implícita activa por modificador.
-}
-
-model ProductModifier {
-  productId  String
-  modifierId String
-  companyId  String
-  sortOrder  Int      @default(0)
-  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  modifier   Modifier @relation(fields: [modifierId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-
-  @@id([productId, modifierId])
-  @@index([modifierId])
-}
-
-model OrderItemModifier {
-  id                  String    @id @default(uuid())
-  companyId           String
-  orderItemId         String
-  orderItem           OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  modifierId          String?                       // sin FK dura: el catálogo puede cambiar
-  optionId            String?
-  modifierName        String                        // copia al momento de la venta
-  optionName          String?                       // copia; nulo si la opción era implícita
-  quantity            Int       @default(1)
-  cost                Decimal   @db.Decimal(10, 2)  // copia del costo por unidad
-  modifierExternalRef String?                       // copia de la referencia del modificador
-  optionExternalRef   String?                       // copia de la referencia de la opción
-  sortOrder           Int       @default(0)
-
-  @@index([orderItemId])
-  @@index([companyId, optionId])
-}
-```
+| Rotación del token: cambiar la variable en el ERP y en el cliente y redesplegar ambos | No hay tabla de tokens que administrar. Mientras los dos valores no coincidan, las peticiones responden `401` |
 
 ### Modificador con y sin opciones: opción implícita
 
-Reglas funcionales (las que fijó el founder):
-
 - Un modificador **sin opciones** lleva su propio costo: «Extra queso» +3.00 o «Sin papas» −2.00.
-- Un modificador **con opciones**: cada opción lleva su costo y se elige una o varias (según
-  `minSelect` y `maxSelect`): un modificador con las opciones A, B y C.
+- Un modificador **con opciones**: cada opción lleva su costo y se eligen una o varias según `minSelect` y `maxSelect`.
 - El costo puede ser cero o negativo.
 
-Dos formas de guardar el costo de un modificador sin opciones:
-
-| Criterio | Costo en el modificador (`Modifier.cost`) | Opción implícita (elegida) |
-| --- | --- | --- |
-| Dónde vive el costo | En dos lugares: `Modifier.cost` si no tiene opciones, `ModifierOption.cost` si las tiene; hace falta una regla «uno u otro» | Siempre en `ModifierOption.cost` |
-| Qué se elige y se copia | A veces un modificador, a veces una opción: dos formas de selección, de huella y de copia | Siempre una opción: una sola forma |
-| `modifiersKey`, validación, cantidad, precio | Ramifican según el caso | Un solo camino |
-| Pasar de sin opciones a con opciones | Hay que mover el costo de columna | Se desactiva la opción implícita y se crean las nuevas |
-| Esquema | Una columna menos en `ModifierOption` | Una columna extra, `implicit` |
-
-**Recomendación: opción implícita.** El modificador sin opciones tiene exactamente una `ModifierOption`
-con `implicit = true`, creada por el ERP, con el nombre del modificador y su costo. Para el usuario y para
-el cliente de API no existe: la UI y la API muestran y aceptan «el costo del modificador», y la opción
-implícita es un detalle interno. Razón: cada punto del código que hoy identifica o suma líneas ve siempre
-el mismo tipo de elección; el costo del modificador sin opciones es el de su opción implícita.
-Alternativa rechazada: `Modifier.cost` más una regla «costo del modificador xor opciones», que duplica
-cada ramificación de §5 y de §6.
+El modificador sin opciones tiene exactamente una `ModifierOption` con `implicit = true`, creada por el ERP, con el nombre del modificador y su costo. Para el usuario y para el cliente de API no existe: la UI y la API muestran y aceptan «el costo del modificador». Razón: cada punto del código que identifica o suma líneas ve siempre el mismo tipo de elección. Alternativa rechazada: `Modifier.cost` más una regla «costo del modificador o opciones», que duplica cada ramificación de §5 y §6.
 
 | Decisión | Razón |
 | --- | --- |
-| Un modificador tiene opciones propias o una implícita, nunca ambas | Evita costos sumados dos veces |
-| Pasar un modificador con opciones a sin opciones (o al revés) desactiva lo anterior y crea lo nuevo; no borra | Las ventas pasadas conservan su copia; se desactiva, no se borra |
+| Un modificador tiene opciones propias o una implícita, nunca ambas; un índice único parcial garantiza una sola implícita activa por modificador | Evita costos sumados dos veces |
+| Pasar de sin opciones a con opciones (o al revés) desactiva lo anterior y crea lo nuevo; no borra | Las ventas pasadas conservan su copia |
 | `minSelect`/`maxSelect` cuentan opciones **distintas**; en un modificador sin opciones valen 0 o 1 | La cantidad de veces va en `quantity`, no en el número de opciones |
-| En el modificador sin opciones, `minSelect = 1` significa que la venta lo incluye siempre | Cubre un cargo obligatorio sin otro mecanismo |
-| El costo cero o negativo es válido; en `CATALOG` el precio unitario resultante no puede ser negativo (`422 PRECIO_INVALIDO`) | Un costo negativo es un descuento, pero el total de la línea nunca es negativo |
-| `externalRef` nulo = lo administra el ERP; no nulo = lo gestiona la integración (§3); sin enum de orígenes | El ERP no conoce el dominio de la integración: solo sabe que la fila viene de fuera |
-| `externalRef` único por (`companyId`, `externalRef`) en modificador y pedido, y por (`modifierId`, `externalRef`) en la opción | Con una sola integración basta la empresa; Postgres permite varias filas con `externalRef` nulo, así que lo creado en el ERP no choca |
-| La línea envía la referencia del modificador **y** la de la opción, única dentro de su modificador | Dos modificadores pueden repetir el nombre de una opción sin choque, y el ERP valida que la opción sea de ese modificador |
+| En el modificador sin opciones, `minSelect = 1` es «Siempre incluido»: toda venta del producto lo lleva y suma su costo | Cubre un cargo obligatorio sin otro mecanismo |
 | `minSelect`/`maxSelect` en lugar de `required` + `multiSelect` | Con dos enteros se expresan obligatorio, elección única, múltiple y «hasta 2» |
-| `OrderItemModifier.modifierId`/`optionId` sin clave foránea | La copia debe sobrevivir a cualquier cambio del catálogo, incluso a su borrado |
-| `OrderItemModifier.quantity` | Doble queso (o dos unidades de lo mismo) son una elección con cantidad 2, no dos filas |
-| `ModifierOption` con baja lógica (`active`) y `Restrict` en las claves | Se desactiva, no se borra |
-| `ProductModifier.companyId` redundante | Permite filtrar y validar la empresa sin unir tablas |
-
-### Columnas nuevas en modelos existentes
-
-| Modelo | Columnas | Índice o unicidad |
-| --- | --- | --- |
-| `Product` | `modifiers ProductModifier[]` | — |
-| `OrderItem` | `modifiersKey String @default("")`, `basePrice Decimal?`, `priceSource PriceSource @default(CATALOG)`, `description String?`, `externalRef String?`, `modifiers OrderItemModifier[]` | `@@unique([orderId, externalRef])` |
-| `Order` | `externalRef String?`, `clientRevisionRef String?`, `clientRevision Int?` | `@@unique([companyId, externalRef])` |
-
-`OrderItem.notes` **no cambia** (§4). Donde la tabla no tiene `companyId` (`OrderItem`) la unicidad es
-dentro de su pedido, que a su vez es único por (`companyId`, `externalRef`); el resultado es el mismo
-alcance.
-
-| Decisión | Razón |
-| --- | --- |
-| `OrderItem.description` | Texto libre y congelado del cliente (máximo 200 caracteres) que el comprobante muestra junto al producto; distinto de `notes`, que nunca va al comprobante |
-| `clientRevisionRef`/`clientRevision` en `Order` | La integración numera sus revisiones del pedido; el ERP solo las compara |
-
-Índices: los de las tablas anteriores; todo acceso filtra por `companyId`. No se indexa `modifiersKey`: la
-identidad se compara dentro de las líneas de un mismo pedido, que son pocas.
+| La línea de la API envía la referencia del modificador **y** la de la opción | Dos modificadores pueden repetir el nombre de una opción sin choque, y el ERP valida que la opción sea de ese modificador |
+| `OrderItemModifier.modifierId`/`optionId` sin clave foránea | La copia sobrevive a cualquier cambio del catálogo |
+| `OrderItemModifier.quantity` | Doble queso es una elección con cantidad 2, no dos filas |
+| Baja lógica (`active`) y `Restrict` en las claves de la opción | Se desactiva, no se borra |
+| Nombre único entre los modificadores **activos del ERP**, sin distinguir mayúsculas, con un índice único parcial | Dos «Salsas» no se confunden en la ficha, también con guardados simultáneos. Los gestionados no entran: sus nombres los manda la integración |
 
 ## 4. Cómo guarda cada línea los modificadores elegidos
 
-Al vender, el servidor copia en `OrderItemModifier` una fila por opción elegida (una implícita cuenta
-como opción): `modifierName`, `optionName` (nulo si era implícita), `quantity`, `cost` y las
-referencias. Nada del comprobante, del ticket ni de la cocina lee el catálogo vivo para esto. Hoy el
-nombre del producto sí se lee vivo (`src/order/db_repository.ts` arma `productName` desde `Product`); los
-modificadores no repiten ese patrón. Corregirlo para el producto queda fuera de este contrato.
+Al vender, el servidor copia en `OrderItemModifier` una fila por opción elegida (una implícita cuenta como opción). Nada del comprobante, del ticket ni de la cocina lee el catálogo vivo para esto. El nombre del **producto** sí se lee vivo; los modificadores no repiten ese patrón.
 
-| Campo | `priceSource = CATALOG` (restaurante, POS, mesas) | `priceSource = PROVIDED` (cliente de API) |
+| Campo | `priceSource = CATALOG` (POS, mesas, rondas) | `priceSource = PROVIDED` (integración) |
 | --- | --- | --- |
 | `productPrice` | `basePrice` + Σ(`cost` × `quantity`), calculado en el servidor | `precioUnitario` recibido, sin tocar |
 | `basePrice` | Precio del producto al vender | `null` |
-| `OrderItemModifier.cost` | Costo que se sumó | Costo informativo enviado por el cliente; **no suma** |
-| `netTotal`/`total` | `productPrice` × cantidad menos descuento, como hoy | `productPrice` × cantidad |
+| `OrderItemModifier.cost` | Costo que se sumó | Costo informativo; **no suma** |
+| `netTotal`/`total` | `productPrice` × cantidad menos descuento | `productPrice` × cantidad |
 
-`productPrice` es el precio final porque `calculate-order-item-totals.ts`, la cancelación de ítems
-(`src/order/rounds/db_repository.ts`, `netTotal = productPrice × cantidad restante`) y
-`recalculate-order-totals.ts` ya multiplican ese campo; con él final, ninguno cambia. Alternativa
-rechazada: `productPrice` base y total de costos aparte, que obliga a tocar cada cálculo.
+`productPrice` es el precio final porque el cálculo de totales de la línea, la cancelación de ítems (`productPrice × cantidad restante`) y el recálculo de totales del pedido ya multiplican ese campo; con él final, ninguno cambia. Alternativa rechazada: `productPrice` base y total de costos aparte, que obliga a tocar cada cálculo.
 
 ### Nota libre y modificadores
 
-Verificado en el código: el texto libre que hoy escribe el mozo («sin cebolla», «bien picante») es
-`OrderItem.notes` (`String?`, `prisma/schema.prisma`). Se captura en el borrador de la mesa y en la ronda
-(`notes`, máximo 200 caracteres en `AddRoundSchema`, `src/table/schemas.ts`), se copia a
-`OrderRoundItem.notes` y sale en la comanda como «Obs: …» (`create-kitchen-ticket-content.tsx`). No va al
-comprobante (`document-lines.ts` no lo incluye). El código no tiene ningún concepto de «extras» aparte:
-los extras del restaurante hoy son lo que el mozo escribe en esa nota, sin costo. Los documentos del
-restaurante (HU-21) ya preveían los extras como modificadores con costo.
+La nota libre es `OrderItem.notes` («Nota para cocina o barra» en pantalla, máximo 200 caracteres). Se escribe en el borrador de mesa, en la ronda y en el selector; sale en la comanda como «Obs:» y nunca va al comprobante.
 
 | Regla | Razón |
 | --- | --- |
-| `OrderItem.notes` se mantiene exactamente como está | Es texto libre y sin costo; sirve para lo que no cabe en un modificador |
 | La nota convive con los modificadores en la misma línea y no los reemplaza | Los modificadores son estructurados y con costo; la nota no |
-| La nota no entra en `modifiersKey` ni cambia el precio | La identidad de la línea es producto + modificadores; los platos (`DISH`) ya no se fusionan por esa nota, y para el resto la nota se comporta como hoy |
-| En la comanda, los modificadores salen estructurados y la nota después, como «Obs:» | Cocina distingue lo elegido de lo escrito |
+| La nota no entra en `modifiersKey` ni cambia el precio | La identidad de la línea es producto + modificadores |
+| En la comanda, los modificadores salen en sublíneas y la nota después, como «Obs:» | Cocina distingue lo elegido de lo escrito |
 | La API acepta `notas` por línea (máximo 200), que se guarda en `OrderItem.notes` | Un cliente de API puede enviar texto libre igual que un mozo |
+| `OrderItem.description` es otro texto: lo escribe solo la integración, sale en el comprobante, el ticket, el PDF, la pantalla de cobro y el detalle, y nunca en la comanda | Un dato que debe verse en el comprobante no cabe en la nota, que nunca se imprime ahí |
 
-Observación del código que no se toca aquí: en `send-round.ts`, al sumar dos líneas de un producto que no
-es `DISH`, la nota de la segunda se descarta. Con modificadores el comportamiento es el mismo.
-
-### Unidad y otras convenciones del producto
+### Unidad y otras convenciones
 
 | Convención del producto | Aplicación a modificadores | Razón |
 | --- | --- | --- |
-| `Product.unitType` (`UNIT` / `KG`); `OrderItem.unitType` se deriva del producto (`UNIT_TYPE_MAPPER`) | **La opción no tiene unidad.** Su `quantity` es un entero (veces que se elige) y `cost` es el importe por vez | Los modificadores no se pesan, no descuentan stock y no se venden sueltos; algo por peso («queso, 50 g») se modela como una opción de porción fija o como un producto |
-| La unidad de la línea es la del producto | La API valida `cantidad` contra el producto: entera si es `UNIT`, decimal si es `KG` | Hoy `OrderItem.quantity` es decimal y la unidad sale del producto; los ejemplos usan productos por unidad |
-| Unidad del comprobante electrónico (`NIU` en `document-lines.ts`) | Los modificadores no generan línea tributaria propia, así que no necesitan unidad de medida | Un ítem aparte descuadraría el comprobante (§8) |
-| `companyId` en toda fila y baja lógica | `companyId` y `active` en modificador y opción (no `hidden`, que es del listado de productos del POS) | Se desactiva, no se borra |
-| Importes decimales (`Decimal(10, 2)` donde ya hay precedente, como `Delivery.fee`) | `cost` y su copia con `Decimal(10, 2)` | Dos decimales, como el resto del dinero |
-| `ProductType` (`SINGLE_PRODUCT`, `PACKAGE_PRODUCT`, `SERVICE_PRODUCT`, `DISH`) | Los modificadores se pueden asignar a cualquier tipo; `DISH` sigue sin fusionar líneas | El restaurante usa `DISH`; un servicio no descuenta stock |
+| `Product.unitType` (`UNIT` / `KG`) | **La opción no tiene unidad.** Su `quantity` es un entero (veces que se elige) y `cost` es el importe por vez | Los modificadores no se pesan, no descuentan stock y no se venden sueltos; algo por peso se modela como una opción de porción fija o como un producto |
+| Producto por peso | El costo de los modificadores se suma al precio por kilo y la cantidad de la línea son los kilos: 0.500 kg de un producto de S/ 40.00 el kilo con un extra de S/ 4.00 cuesta S/ 22.00. El selector lo muestra como «+ S/ 4.00 / kg» | El precio es por unidad de venta, como cualquier precio unitario |
+| Unidad del comprobante electrónico | Los modificadores no generan ítem tributario propio, así que no necesitan unidad | Un ítem aparte descuadraría el comprobante (§8) |
+| `ProductType` | Los modificadores se asignan a cualquier tipo (producto, pack, servicio y plato); los platos (`DISH`) siguen sin fusionar líneas | El restaurante usa `DISH` |
 
-Si más adelante una opción necesita unidad propia (por ejemplo, que consuma stock), se evalúa como un
-producto agregado a la línea, no como una unidad en `ModifierOption`.
+Si una opción necesita unidad propia (por ejemplo, que consuma stock), se modela como un producto agregado a la línea, no como una unidad en `ModifierOption`.
 
 ## 5. Identidad de la línea
 
 Una línea es el par **producto + modificadores elegidos**.
 
-`modifiersKey` = las opciones elegidas (las implícitas incluidas) con su cantidad, ordenadas por
-`optionId`, como texto estable (`optionId:cantidad|optionId:cantidad`); sin modificadores es `""`. Se
-calcula en un único helper en `src/modifier/` que usan el cliente y el servidor. Como toda elección es una
-opción, la huella tiene una sola forma.
+`modifiersKey` = las opciones elegidas (las implícitas incluidas) con su cantidad, ordenadas por `optionId`, como texto estable (`optionId:cantidad|optionId:cantidad`); sin modificadores es `""`. La calcula un único helper sin imports de servidor (`src/modifier/modifiers-key.ts`) que usan el cliente y el servidor.
 
-Regla de fusión: se suma a una línea existente solo si `productId` y `modifiersKey` coinciden y, como
-hoy, el tipo de producto lo permite. Los platos (`DISH`) ya nunca se fusionan (`isDishProduct` en
-`table-actions-menu.tsx`, `DishProductType` en `order-form-provider.tsx` y `send-round.ts`); se
-conserva. La nota no forma parte de la huella (§4).
+**Regla de fusión.** Dos líneas se suman solo si coinciden `productId` y `modifiersKey` y el producto no es plato: los `DISH` nunca se fusionan. La misma elección en otro orden se suma; otra elección es otra línea. La aplican el carrito de Nueva venta, el borrador y el carrito de mesa, el selector y, en el servidor, el envío de la ronda y el guardado del borrador, con la misma función (`mergeSaleLine`).
 
-### Lugares que hoy identifican por `productId` y hay que cambiar
+**Notas al sumar líneas.** Ninguna nota de una línea no enviada se pierde sin aviso:
 
-| Lugar | Qué hace hoy | Cambio |
-| --- | --- | --- |
-| `src/new-order/order-form-provider.tsx` `addOrderItem` (L178) | `findIndex` por `productId` y **reemplaza** la línea | Buscar por `productId` + `modifiersKey` |
-| Ídem `addProduct` (L204) | `find` por `productId`; si existe, `increaseQuantity` | Buscar por clave; si el producto tiene modificadores, abrir el selector antes de agregar |
-| Ídem `getOrderItemByProduct` (L471) | Devuelve la primera línea del producto | Devolver todas o sumar cantidades por producto para la insignia; el botón «+» actúa sobre una línea concreta |
-| `src/new-order/store.ts` (L27, L32), `components/products-view/product-item.tsx` (L35), `products-searcher.tsx` (L342) | Consumen `getOrderItemByProduct` e `increaseQuantity(productId)` | Seguir el cambio de firma |
-| `src/order/rounds/use-cases/send-round.ts` (L55–L84) | Valida productos y **suma** líneas del mismo `productId` | Agrupar por `productId` + `modifiersKey`; validar opciones y calcular precio en servidor |
-| `src/order/rounds/types.ts` `RoundLineInput` y `src/table/schemas.ts` `AddRoundSchema` | Solo `productId`, `quantity`, `notes` | Añadir `modifiers: [{ modifierId, optionId?, quantity }]` |
-| `src/order/rounds/db_repository.ts` `persist` (L475–L500) | Crea `OrderItem` y `OrderRoundItem` por línea | Crear también las filas `OrderItemModifier` y `modifiersKey` |
-| `src/table/draft-repository.ts` (L161–L190) | Reconstruye el borrador desde `productId` y precio vivo | Incluir modificadores en el borrador JSON y recalcular nombres y costos desde la base |
-| `src/table/components/table-order-view.tsx` (L176–L180, L499) | Fusiona por `productId`; la insignia cuenta por producto | Fusionar por clave; la insignia suma todas las líneas del producto |
-| `src/table/components/table-actions-menu.tsx` (L212–L215, L264) | Fusiona por `productId`; `getCartQuantity` por producto | Igual |
-| `src/table/types.ts` (`RoundItem`, `TableOrderItem`, `TableDraftItem`) | Sin modificadores | Añadir la lista de modificadores |
-| `src/order/db_repository.ts` (`addOrderItem`, lectura L405–L490, `mapReceiptPrintOrderItem` L176) | Guarda y lee ítems sin hijos | Crear e incluir `modifiers` |
-| `src/order/types.ts` `OrderItem` | Sin modificadores | Añadir `modifiers` y `modifiersKey` |
+- Si la línea que se agrega o se actualiza se sumaría a una existente y las dos tienen notas distintas, el selector avisa encima del botón: «Se sumará a la línea igual que ya tiene la nota «bien helada». La nota quedará: «bien helada · sin hielo»». Las notas se unen con « · ».
+- Si la nota unida pasa de 200 caracteres, **Agregar** queda deshabilitado con «La nota unida supera 200 caracteres. Acórtala», y el servidor rechaza esa línea.
+- Si solo una de las dos tiene nota, la línea sumada conserva esa nota, sin aviso.
+- Al sumar desde la grilla con **+**, la nota de la línea existente no cambia.
+- El aviso solo aparece entre líneas no enviadas.
 
-Revisados y **sin cambio**: `src/stock-transfer/*` (el stock es por producto; los modificadores no
-descuentan stock en este alcance), `src/order/use-cases/update-stock.ts`, `src/dashboard/*` y
-`top-products-chart.tsx` (agrupan por producto a propósito; ver riesgos), `src/product/*` y
-`src/category/*` (`productId` como clave de catálogo, no de línea).
+**Entre rondas.** Cada ronda conserva sus propias líneas (`OrderItem`), aunque una coincida con otra ya enviada. Razón: cada `OrderRoundItem` apunta a una línea única, la cancelación calcula sobre su línea y la reimpresión de cada comanda lee lo que envió esa ronda; así una línea a S/ 3.00 en la ronda 1 y a S/ 4.50 en la ronda 2 conserva cada precio. Alternativa rechazada: escribir sobre la línea ya enviada. «El pedido las suma» se cumple al mostrar: la cuenta de la mesa, la precuenta, el detalle, el ticket, el PDF y el comprobante agrupan (`groupDisplayLines`) las líneas `CATALOG`, sin referencia externa, que no son plato y con cantidad mayor que cero, que tienen igual producto, huella, precio base, precio final y costos de sus copias. El grupo suma cantidades, descuentos y totales y muestra la nota y la descripción de la línea enviada primero. Líneas a precios distintos, o con el mismo precio final pero otro precio base o costo, quedan separadas. Cada comanda imprime la nota de su ronda, así que cocina ve las dos. Las rondas enviadas, la cancelación de ítems y la comanda siguen por ronda.
 
 ## 6. Regla de precio
 
@@ -338,361 +164,128 @@ El precio lo decide **quién llama y con qué credencial**, no un campo suelto:
 
 | Origen de la venta | `priceSource` | Qué hace el ERP |
 | --- | --- | --- |
-| Usuario con sesión (POS, mesas, rondas) | `CATALOG` | Ignora cualquier importe del cliente. Lee `Product.price` y las opciones de la base, valida y suma `cost × quantity` |
-| Integración con su token | `PROVIDED` | Respeta `precioUnitario`. No suma costos ni recalcula nada. La API no tiene modo de que el ERP calcule el precio: el cálculo por catálogo es solo del POS |
+| Usuario con sesión (Nueva venta, mesas, rondas) | `CATALOG` | Ignora cualquier importe del cliente. Lee `Product.price` y las opciones de la base, valida y suma `cost × quantity` |
+| Integración con su token | `PROVIDED` | Respeta `precioUnitario`. No suma costos, no recalcula y no compara con el catálogo |
 
 | Regla | Razón |
 | --- | --- |
-| `PROVIDED` solo se acepta con el token de la integración; ninguna acción de sesión acepta un precio | Un cajero no debe fijar precios; hoy mesas y rondas ya releen el precio de la base y se conserva |
-| En `CATALOG` se valida que cada modificador esté activo y asignado al producto, que la opción elegida esté activa y sea de ese modificador, que un modificador con opciones lleve opción y uno sin opciones no, y que se cumplan `minSelect`/`maxSelect` | La venta no debe llevar elecciones que el producto no ofrece |
-| En `PROVIDED` se valida que el modificador exista (con `externalRef`) y que la opción, si el modificador tiene, sea suya; no se validan asignación ni mínimos | Esas reglas son de la integración; el ERP no sabe cuál rompe un cambio |
-| En `PROVIDED`, un modificador u opción inactivo se acepta solo si esa línea ya lo tenía (misma `externalRef` de línea); en una línea nueva responde `422 MODIFICADOR_INACTIVO` u `OPCION_INACTIVA`, distintos de `*_DESCONOCIDO` | Una revisión que no toca esa línea no debe fallar porque se desactivó después; y el cliente distingue una sincronización que falta de un catálogo desactivado |
-| En `PROVIDED`, `precioUnitario` es ≥ 0 con dos decimales y el `total` recibido iguala Σ(`cantidad` × `precioUnitario`) | El ERP no recalcula, pero detecta un total que no cuadra con sus líneas |
-| El descuento por línea no se usa en pedidos `PROVIDED` (`discountAmount = 0`) | Todo ajuste comercial ya viene en el precio |
+| `PROVIDED` solo se acepta con el token de la integración; ninguna acción de sesión acepta un precio | Un cajero no fija precios |
+| En `CATALOG` se valida que cada modificador esté activo y asignado al producto, que la opción esté activa y sea de ese modificador, que un modificador con opciones lleve opción y uno sin opciones no, que se cumplan `minSelect`/`maxSelect` (incluidos los «Siempre incluido») y que cada opción se elija como máximo 10 veces | La venta no lleva elecciones que el producto no ofrece |
+| En `CATALOG` el precio unitario resultante no puede ser negativo: «El precio de Hamburguesa clásica no puede quedar negativo con estos modificadores» | Un costo negativo es un descuento, pero la línea nunca vale menos que cero |
+| En `CATALOG` el precio de cada línea lo fija el servidor al enviarla, con los costos vigentes. En Nueva venta, si difiere del que el cajero ve, la venta no se registra (§8, «Cuando algo falla»). En una ronda de mesa queda fijado al enviarla, sin aviso al mozo, que no maneja dinero | El servidor es la única fuente del precio |
+| En `PROVIDED` se valida que el modificador exista (con `externalRef`) y que la opción, si el modificador tiene, sea suya; no se validan asignación ni mínimos | Esas reglas son de la integración |
+| En `PROVIDED`, un modificador u opción inactivo se acepta solo si esa línea ya lo tenía; en una línea nueva responde `422 MODIFICADOR_INACTIVO` u `OPCION_INACTIVA` | Una revisión que no toca esa línea no falla porque se desactivó después; y el cliente distingue una sincronización que falta de un catálogo desactivado |
+| En `PROVIDED`, `precioUnitario` es ≥ 0 y el `total` recibido es exactamente la suma de los subtotales de línea, cada uno `cantidad` × `precioUnitario` redondeado a dos decimales, mitad hacia arriba | El ERP no recalcula precios, pero detecta un total que no cuadra con sus líneas, también con cantidades por peso |
+| El descuento por línea no se usa en pedidos `PROVIDED` | Todo ajuste comercial ya viene en el precio |
 | La UI muestra el costo de lo elegido solo si `priceSource = CATALOG` y es distinto de cero | En `PROVIDED` no suma al precio y mostrarlo confundiría |
 
 ## 7. API de integraciones
 
-Rutas bajo `/api/integrations/v1/...` con `Authorization: Bearer <token>`. La autenticación es un token fijo
-y una única empresa, leídos de variables de entorno del ERP (§3): no hay clientes registrados, permisos ni
-alcance por cliente. Los importes viajan como texto decimal con dos decimales.
+El contrato completo (autenticación, límites, rutas, errores e idempotencia) está en [`api-integraciones.md`](api-integraciones.md). Lo que la API escribe en este modelo:
 
-Reglas comunes:
-
-| Regla | Razón |
+| Ruta | Efecto en el modelo |
 | --- | --- |
-| Toda ruta exige el token correcto; la empresa es siempre `INTEGRATION_COMPANY_ID` y el cuerpo no la envía (si la envía y es distinta: `403`) | Una sola integración y una sola empresa |
-| La API solo crea y actualiza filas con `externalRef` (las que ella creó); nunca toca lo creado en el ERP | Lo gestionado por la integración se distingue por `externalRef` |
-| El producto se referencia solo por `id` | El SKU no es único en el esquema; hacerlo único cambiaría el catálogo. Alternativa rechazada: aceptar `sku` con un error de ambigüedad |
-| Los límites de largo y de cantidad (nombres, `descripcion`, líneas por petición) son los de [`api-integraciones.md`](api-integraciones.md) | Un solo lugar; los que dependen del comprobante electrónico están a confirmar con FactPro |
-| Un producto oculto del POS (`hidden`) se puede referenciar | `hidden` solo afecta al listado del POS |
-| `cantidad` respeta la unidad del producto: entera si es `UNIT`, decimal si es `KG`; si no, `422 CANTIDAD_INVALIDA` | La unidad sale del producto, como hoy |
-| `notas` (opcional, máximo 200) se guarda en `OrderItem.notes`; no afecta precio ni identidad | La nota libre sigue existiendo junto a los modificadores |
-| La API solo escribe: modificadores, pedido y líneas. No hay rutas de pago ni de comprobante (§7.4) | El cobro y la facturación son del ERP |
+| `PUT /api/integrations/v1/modifiers/{referenciaExterna}` | Crea o reemplaza un `Modifier` con `externalRef`, sus opciones (o la implícita) y **sus** asignaciones a productos. Una opción ausente del cuerpo se desactiva; no hay borrado. No aplica las reglas propias del catálogo del ERP (dos opciones activas como mínimo, mínimo no mayor que las opciones activas, nombre único) |
+| `POST /api/integrations/v1/orders` | Crea un `Order` (`RETAIL`, pendiente, sin caja, sin pagos, sin comprobante ni movimiento de stock) con `externalRef`, líneas `PROVIDED` con su `externalRef` y las copias de lo elegido, en una sola transacción |
+| `PUT /api/integrations/v1/orders/{referenciaExterna}/lines` | Reemplaza las líneas (emparejadas por `externalRef`; las ausentes se eliminan) y el total, y guarda la revisión y `revisedAt`. Con abonos se acepta; con comprobante, `409` |
 
-**Los ejemplos de esta sección son datos que envía un cliente concreto de API (una aplicación de
-confección de prendas) con sus propios nombres y precios. No son conceptos del ERP.** El restaurante se
-ilustra en §9.1.
+La API solo crea y actualiza filas con `externalRef`; nunca toca lo creado en el ERP. El producto se referencia solo por `id`. El cobro, el comprobante y la caja de esos pedidos están en [`pedidos-por-cobrar.md`](pedidos-por-cobrar.md).
 
-Formato de error común:
+## 8. Interfaz
 
-```json
-{ "error": { "codigo": "OPCION_DESCONOCIDA", "mensaje": "Texto para mostrar", "detalle": [{ "campo": "lineas[1].modificadores[0].opcionReferencia", "valor": "opc-77" }] } }
-```
+Textos con el signo en el importe, nunca en el nombre: «+ S/ 3.00», «− S/ 2.00», «S/ 0.00», en todas las pantallas.
 
-| HTTP | Cuándo | `codigo` de ejemplo |
-| --- | --- | --- |
-| 400 | JSON mal formado, campo faltante o inválido, o un modificador con `costo` y `opciones` a la vez | `SOLICITUD_INVALIDA`, `COSTO_Y_OPCIONES` |
-| 401 | Token ausente o distinto del configurado | `NO_AUTENTICADO` |
-| 403 | `companyId` del cuerpo distinto de `INTEGRATION_COMPANY_ID` | `EMPRESA_NO_PERMITIDA` |
-| 404 | Pedido, cliente, vendedor o producto inexistente en esa empresa | `NO_ENCONTRADO` |
-| 409 | Conflicto de estado | `REVISION_OBSOLETA`, `REVISION_EN_CONFLICTO`, `PEDIDO_CON_COMPROBANTE` |
-| 422 | Regla de negocio incumplida | `MODIFICADOR_DESCONOCIDO`, `MODIFICADOR_INACTIVO`, `OPCION_DESCONOCIDA`, `OPCION_INACTIVA`, `OPCION_REQUERIDA`, `OPCION_NO_APLICA`, `TOTAL_NO_COINCIDE`, `PRECIO_INVALIDO`, `CANTIDAD_INVALIDA` |
-| 5xx | Fallo del ERP; el resultado es dudoso | `ERROR_INTERNO` |
-| 503 | Token o empresa de la integración sin configurar en el ERP; no se ejecutó nada | `INTEGRACION_NO_CONFIGURADA` |
+### Catálogo de modificadores
 
-Un 5xx o un corte de red deja el resultado como dudoso: el cliente repite con la **misma**
-`referenciaExterna`, y es seguro porque todas las rutas son idempotentes.
+- Está en Configuración → «Modificadores» (`/dashboard/settings/modifiers`). Lo usan quienes pueden crear y editar productos (permiso `products:update`: administrador y cajero). El cajero entra al catálogo aunque no vea el resto de Configuración; el menú de Configuración muestra solo lo que el rol puede abrir y el enlace «Configuración» del menú de usuario lleva a la primera entrada permitida.
+- Cabecera con «Modificadores», el texto «Opciones y extras que se eligen al vender un producto» y **Nuevo modificador**.
+- Búsqueda por nombre y filtro «Activos» (por defecto), «Inactivos» o «Todos». El filtro «Origen» («Todos», «Del ERP», «De la integración») aparece solo si existe algún modificador gestionado.
+- Lista apilada en todos los anchos, en orden alfabético (el orden de venta se define en cada producto), 20 filas y **Cargar más**. Cada fila: nombre; costo u opciones («S/ 3.00» o «3 opciones: S/ 0.00 a S/ 1.50»); elección («Opcional», «Siempre incluido», «Obligatorio · elige 1», «Opcional · hasta 2», «Opcional · sin límite»); «En 4 productos»; y «Activo» o «Inactivo».
+- Cada modificador gestionado lleva la insignia «Gestionado por Tienda Web» (sin nombre configurado: «Lo administra una integración externa»), con texto e ícono de candado.
+- Estados: vacío («Aún no hay modificadores. Crea el primero para ofrecer extras u opciones al vender»), cargando, sin resultados («No hay modificadores que coincidan con «queso»», con **Limpiar filtros**) y error («No se pudo cargar el catálogo de modificadores», con **Reintentar**; nunca una lista vacía). Al volver del panel se conservan búsqueda, filtro y filas.
 
-### 7.1 Sincronizar un modificador (crear, actualizar, desactivar)
+### Panel de modificador
 
-`PUT /api/integrations/v1/modifiers/{referenciaExterna}`: crea el modificador si la referencia no existe
-en la empresa de la integración, y lo reemplaza por el estado enviado si existe. El cuerpo es el **estado
-completo**, así un reintento o dos sincronizaciones seguidas dan el mismo resultado. Un modificador lleva
-**`costo`** (sin opciones) **o `opciones`** (cada una con su costo), nunca ambos.
+- Panel lateral derecho con la composición de la ficha de producto (`docs/design/product-drawer.md`).
+- «Nombre» (obligatorio, máximo 100, único entre los activos del ERP). «Tipo»: «Costo único» (se elige o no) o «Con opciones».
+- Con «Costo único»: «Costo · S/» (cero y negativos, dos decimales) y «Elección»: «Opcional» o «Siempre incluido».
+- Con «Con opciones»: lista de opciones con «Nombre» y «Costo · S/», flechas para ordenar, **Desactivar opción** y **Agregar opción**; al menos dos opciones activas; «Mínimo» (0 = opcional) y «Máximo» (vacío = sin límite) con su resumen en texto.
+- «Activo»: desactivar lo saca del selector y del buscador de la ficha; sus asignaciones se conservan y vuelven a valer si se reactiva.
+- **Crear modificador** o **Guardar cambios**; **Cancelar** con cambios pregunta «¿Descartar los cambios?».
+- No hay borrado: una opción desactivada queda con «Inactiva» y **Reactivar**. Cambiar de tipo desactiva lo anterior y avisa «Las ventas anteriores conservan lo que se eligió».
+- Errores junto al campo: «Escribe un nombre», «Ya hay un modificador con ese nombre», «El costo debe tener como máximo dos decimales», «Agrega al menos dos opciones», «Ya hay una opción con ese nombre», «El mínimo no puede ser mayor que el máximo», «El máximo no puede superar las 3 opciones activas» y «El mínimo (2) no puede superar las opciones activas (1). Baja el mínimo o reactiva una opción». Razón de la última: un producto nunca queda imposible de vender.
+- Si otro usuario cambió el modificador mientras estaba abierto, guardar responde «Este modificador cambió mientras lo editabas. Recarga para ver la versión actual y vuelve a aplicar tus cambios» y no guarda nada (el guardado compara la versión del modificador). Repetir el mismo guardado deja el mismo estado.
+- Un modificador gestionado abre el panel en modo lectura, sin guardar ni desactivar, con «Este modificador lo administra Tienda Web. Los cambios se hacen en esa aplicación» y solo **Cerrar**.
 
-Ejemplo con opciones (datos del cliente): `PUT /api/integrations/v1/modifiers/mod-talla`
+### Ficha de producto, sección «Modificadores»
 
-```json
-{
-  "nombre": "Talla",
-  "minimo": 1,
-  "maximo": 1,
-  "activo": true,
-  "orden": 1,
-  "productoIds": ["5b2e0c11-0000-0000-0000-00000000aaaa"],
-  "opciones": [
-    { "referenciaExterna": "talla-10", "nombre": "10", "costo": "-5.00", "activo": true, "orden": 1 },
-    { "referenciaExterna": "talla-m", "nombre": "M", "costo": "0.00", "activo": true, "orden": 2 },
-    { "referenciaExterna": "talla-xl", "nombre": "XL", "costo": "5.00", "activo": true, "orden": 3 }
-  ]
-}
-```
+- Está en las tres variantes del panel de producto. En los paneles de producto y de pack va al final, después de «Precios», porque «Imágenes» es su primera sección; en el de servicio, antes de «Imágenes».
+- Muestra los asignados en el orden en que se ofrecen al vender, cada uno con nombre, resumen de costo («+ S/ 3.00» u «Opciones: Jugoso, Término medio, Bien cocido»), resumen de elección, flechas **Subir** y **Bajar** de 44 × 44 px y **Quitar**.
+- **Agregar modificador** abre un buscador de los modificadores activos del ERP que el producto no tiene, con selección múltiple (**Agregar 2**). Sin disponibles: «No hay modificadores disponibles. Créalos en Configuración → Modificadores».
+- Las asignaciones gestionadas aparecen primero, en el orden de la integración, con insignia y candado, sin flechas ni **Quitar**. Las del ERP van después y toman un orden posterior al de las gestionadas; una sincronización posterior con un orden mayor puede intercalarse con ellas.
+- Una asignación a un modificador inactivo se muestra con «Inactivo» y «No se ofrece al vender mientras esté inactivo». Sin asignaciones: «Este producto se vende sin modificadores».
+- Se guarda con **Guardar producto**, en la misma transacción que el producto: si la asignación falla, no queda ni el producto ni sus asignaciones. El panel de producto no pregunta antes de descartar cambios.
+- Un producto no tiene dos modificadores con el mismo nombre, aunque uno sea gestionado: «Este producto ya tiene un modificador llamado «Salsas». Cambia el nombre de uno de los dos». Se rechaza solo cuando interviene un modificador recién agregado. Razón: un producto con una colisión previa, llegada por una sincronización, debe poder seguir guardándose; la ficha marca las dos filas.
+- Si al guardar un modificador pasó a inactivo o a gestionado, el producto no se guarda y la fila muestra «Este modificador ya no se puede asignar».
+- Si los costos negativos que el producto puede recibir dejan su precio bajo cero, un aviso que no impide guardar dice «Con estos modificadores el precio podría quedar negativo y esa venta se rechazará». La regla se aplica al vender.
+- Un producto que solo vende la integración se puede ocultar de Nueva venta con la opción de ocultar que ya existe.
 
-Respuesta `201` si se creó, `200` si ya existía:
+### Selector de modificadores (Nueva venta, Mesas, Para llevar y Delivery)
 
-```json
-{
-  "id": "c7d4f0aa-0000-0000-0000-00000000bbbb",
-  "referenciaExterna": "mod-talla",
-  "creado": false,
-  "activo": true,
-  "costo": null,
-  "opciones": [
-    { "id": "d1", "referenciaExterna": "talla-10", "activo": true },
-    { "id": "d2", "referenciaExterna": "talla-m", "activo": true },
-    { "id": "d3", "referenciaExterna": "talla-xl", "activo": true }
-  ]
-}
-```
+- Se abre al tocar un producto con al menos un modificador activo para elegir. Si todos sus modificadores activos son «Siempre incluido», el producto se agrega directo con ellos. Razón: no hay nada que elegir y un toque más en cada venta frena el servicio; se descartó abrirlo para cualquier producto con modificadores. Sin modificadores, el producto se agrega como siempre.
+- Hoja inferior en el celular; diálogo en escritorio. Cabecera con el producto y su precio base: «Hamburguesa clásica · S/ 25.00».
+- Mientras el catálogo carga, el toque espera («Cargando opciones…»). Si las opciones de un producto no cargan: «No se pudieron cargar las opciones de Hamburguesa clásica», con **Reintentar** y **Cancelar**; nunca se agrega sin sus obligatorios. Si falla la carga del catálogo de la pantalla, los productos se agregan como siempre, sin opciones, con un aviso que no bloquea y **Reintentar**; el servidor sigue rechazando una línea a la que le falten obligatorios. Razón: un producto sin modificadores nunca queda bloqueado por el catálogo.
+- Un grupo por modificador, en el orden de la ficha, con su resumen de elección. Máximo 1: botones de radio; si además es opcional, la primera opción es «Ninguna» y viene marcada. Máximo mayor que 1 o sin límite: casillas. «Costo único»: una casilla. Una casilla marcada muestra un contador (− 1 +) hasta 10. Cada opción muestra su costo si no es cero. Los «Siempre incluido» aparecen marcados y deshabilitados. Cada fila y botón mide al menos 44 px.
+- En productos por peso, el contador de cantidad se reemplaza por el campo de kilos de Nueva venta.
+- «Nota para cocina o barra» (opcional, 200 caracteres) y la cantidad del producto. En Nueva venta no hay nota, porque esa venta no genera comanda.
+- Pie fijo con **Agregar 2 · S/ 59.00** (con cantidad 1, **Agregar · S/ 29.50**). Si falta un obligatorio, el grupo se marca con «Elige 1 opción», recibe el foco y se anuncia. Al llegar al máximo, las casillas restantes se deshabilitan con «Máximo 2».
+- **Editar opciones** (ícono de lápiz, 44 × 44 px) en las líneas no enviadas con modificadores, en el carrito y en el borrador de mesa, abre el selector con lo elegido y **Actualizar línea**. El **+** de una línea suma una unidad de esa misma línea. Una línea ya enviada a cocina no se edita: se anula con su motivo.
 
-Ejemplo sin opciones (datos del cliente): `PUT /api/integrations/v1/modifiers/mod-bordado`
+### Cómo se ven las líneas
 
-```json
-{
-  "nombre": "Bordado",
-  "costo": "6.00",
-  "minimo": 0,
-  "maximo": 1,
-  "activo": true,
-  "orden": 2,
-  "productoIds": ["5b2e0c11-0000-0000-0000-00000000aaaa"]
-}
-```
-
-Respuesta `201`: `{ "id": "c7d4…", "referenciaExterna": "mod-bordado", "creado": true, "activo": true, "costo": "6.00", "opciones": [] }`.
-En el ERP quedó una opción implícita con ese costo; la respuesta no la muestra. El modificador
-`mod-manga-larga` (costo 10.00, sin opciones) se sincroniza igual.
-
-| Regla | Razón |
+| Superficie | Cómo se ve la línea |
 | --- | --- |
-| `PUT` por referencia de modificador; la empresa es la configurada (el cuerpo no envía `companyId`) | La referencia es única por empresa |
-| `costo` y `opciones` juntos: `400 COSTO_Y_OPCIONES`; ninguno de los dos: `400 SOLICITUD_INVALIDA` | Un modificador tiene el costo en sí o en sus opciones |
-| Opción ausente del cuerpo: se desactiva, no se borra | El cuerpo es el estado completo y el catálogo nunca pierde lo que una venta usó |
-| Pasar de `costo` a `opciones` (o al revés) desactiva la opción implícita o las opciones previas y crea las nuevas | Se desactiva, no se borra |
-| `activo: false` en el modificador lo desactiva; no hay `DELETE` | Desactivar, no borrar |
-| `productos` reemplaza las asignaciones **de ese modificador** | Las asignaciones de un modificador gestionado las manda la integración |
-| La misma petición dos veces responde `200` con el mismo contenido | Idempotencia por `referenciaExterna` |
-| Una `referenciaExterna` de opción repetida dentro del mismo cuerpo: `400`; la misma referencia en otro modificador es válida | La referencia de opción es única dentro de su modificador |
-| Un producto (`productoIds`) de otra empresa o inexistente: `404` | Aislamiento por empresa |
-| `costo` con más de dos decimales o no numérico: `400`; cero y negativo son válidos | Evita redondeos silenciosos; un costo negativo es un descuento |
+| Carrito, borrador de mesa, ronda enviada y cuenta de la mesa | Producto y precio unitario final. Debajo, una sublínea por modificador precedida de «·»: «· Punto de cocción: Bien cocido», «· Extra queso», «· Extra queso ×2», «· Salsas: Mayonesa, Ají», con el costo a la derecha solo en `CATALOG` y distinto de cero. Después, «Obs: sin cebolla». La insignia de cantidad de un producto en la grilla suma todas sus líneas |
+| Pantalla de cobro y detalle del pedido | Igual, con la descripción justo debajo del nombre. En el detalle, la nota se muestra como «Obs:» |
+| Comanda impresa | Cantidad y producto; sublíneas «·» con la cantidad cuando es mayor que 1 («· Extra queso ×2»); la nota como «Obs:». Nunca costos ni descripción. Los pedidos de la integración no pasan por cocina |
+| Precuenta, ticket térmico y PDF | Producto y descripción; sublíneas indentadas «·» con el costo a la derecha solo en `CATALOG` y distinto de cero: «· Extra queso   + S/ 3.00», «· Sin papas   − S/ 2.00». La nota no sale |
+| Comprobante electrónico | Un solo ítem por línea, con «Hamburguesa clásica · Punto de cocción: Bien cocido · Extra queso · Salsas: Ají», la cantidad y el precio unitario final. Si el texto pasa de 500 caracteres (`DOCUMENT_ITEM_TEXT_MAX`), se corta al final con «…» solo en el comprobante electrónico; el ticket y el detalle muestran el texto completo |
 
-En pedidos `PROVIDED` el costo es informativo (§6); se sincroniza igual para que el detalle del
-comprobante use el mismo nombre y porque el modelo es uno solo.
+Las sublíneas siguen el orden de los modificadores en la ficha y, dentro de cada uno, el de sus opciones. Todos los destinos impresos y el comprobante salen de la misma proyección de líneas (`src/document/document-lines.ts`), así que coinciden. Reimprimir un comprobante emitido antes de existir los modificadores agrupa sus ítems iguales en el ticket y el PDF; los totales coinciden y el comprobante ya enviado conserva sus ítems.
 
-### 7.2 Crear un pedido
-
-`POST /api/integrations/v1/orders`. Crea una venta normal (`orderType = RETAIL`, `status = PENDING`,
-`paymentStatus = PENDING`) con `externalRef` y `priceSource = PROVIDED` en sus líneas.
-Cada modificador elegido se indica con `modificadorReferencia` y, si el modificador tiene opciones,
-`opcionReferencia`.
-
-Ejemplo (datos del cliente):
-
-```json
-{
-  "referenciaExterna": "pedido-0042",
-  "clienteId": "a3c1…",
-  "vendedorId": "u-17",
-  "total": "978.00",
-  "lineas": [
-    {
-      "referenciaExterna": "det-1",
-      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-      "descripcion": "Camiseta sublimado Dry",
-      "notas": "Entregar en bolsa individual",
-      "cantidad": 6,
-      "precioUnitario": "33.00",
-      "modificadores": [
-        { "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-10", "cantidad": 1 },
-        { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }
-      ]
-    },
-    {
-      "referenciaExterna": "det-2",
-      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-      "descripcion": "Camiseta sublimado Dry",
-      "cantidad": 16,
-      "precioUnitario": "38.00",
-      "modificadores": [
-        { "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-m", "cantidad": 1 },
-        { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }
-      ]
-    },
-    {
-      "referenciaExterna": "det-3",
-      "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-      "descripcion": "Camiseta sublimado Dry",
-      "cantidad": 4,
-      "precioUnitario": "43.00",
-      "modificadores": [
-        { "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-xl", "cantidad": 1 },
-        { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }
-      ]
-    }
-  ]
-}
-```
-
-Comprobación del total: 6 × 33.00 + 16 × 38.00 + 4 × 43.00 = 198.00 + 608.00 + 172.00 = 978.00. El
-cliente calculó cada precio unitario con sus propias reglas; el ERP no lo recalcula.
-
-Respuesta `201` (se muestra una línea; las otras tienen el mismo formato):
-
-```json
-{
-  "id": "e91b…",
-  "referenciaExterna": "pedido-0042",
-  "reutilizado": false,
-  "total": "978.00",
-  "estado": "PENDING",
-  "estadoPago": "PENDING",
-  "lineas": [
-    {
-      "id": "l-1",
-      "referenciaExterna": "det-1",
-      "cantidad": 6,
-      "precioUnitario": "33.00",
-      "subtotal": "198.00",
-      "notas": "Entregar en bolsa individual",
-      "modificadores": [
-        { "modificador": "Talla", "modificadorReferencia": "mod-talla", "opcion": "10", "opcionReferencia": "talla-10", "cantidad": 1, "costo": "-5.00" },
-        { "modificador": "Manga larga", "modificadorReferencia": "mod-manga-larga", "opcion": null, "opcionReferencia": null, "cantidad": 1, "costo": "10.00" }
-      ]
-    }
-  ]
-}
-```
-
-| Regla | Razón |
+| Decisión | Razón |
 | --- | --- |
-| Idempotencia: si ya existe un pedido con esa `referenciaExterna`, responde `200` con `reutilizado: true` y el pedido actual, sin crear nada ni comparar el cuerpo | Un reintento devuelve lo ya creado; los cambios van por 7.3 |
-| Cada línea guarda su `referenciaExterna` (única por pedido) | Permite que 7.3 actualice una línea concreta |
-| Modificador inexistente: `422 MODIFICADOR_DESCONOCIDO`; opción inexistente en ese modificador: `422 OPCION_DESCONOCIDA`; modificador u opción inactivo: `422 MODIFICADOR_INACTIVO` / `OPCION_INACTIVA`; todos los problemas en una sola respuesta; no se crea nada | El pedido nunca referencia algo inexistente ni inactivo; el cliente sincroniza primero y reintenta |
-| Modificador con opciones sin `opcionReferencia`: `422 OPCION_REQUERIDA`; sin opciones y con `opcionReferencia`: `422 OPCION_NO_APLICA` | La elección debe coincidir con la forma del modificador |
-| `total` distinto de Σ(`cantidad` × `precioUnitario`): `422 TOTAL_NO_COINCIDE` | Detecta un cálculo roto del cliente sin recalcularlo |
-| Una sola transacción: pedido, líneas y copias de modificadores | Nunca queda un pedido a medias |
-| El pedido nace sin caja, sin pagos, sin comprobante y sin movimientos de stock (`cashShiftId` nulo, que el esquema ya permite) | Todo eso lo produce el cobro en caja, con el flujo del ERP (§7.4) |
-| Cliente y vendedor deben ser de la misma empresa: si no, `404` | Aislamiento por empresa |
+| Los modificadores no generan ítems tributarios propios | Un ítem aparte con precio cero o parcial descuadraría el comprobante |
+| El texto del ítem se corta a 500 caracteres | Es el máximo de la descripción del ítem en UBL 2.1 de SUNAT; valor inicial, ajustable cuando el proveedor de facturación confirme su límite. Se descartó no cortar (rechazo del proveedor) y cortar también el ticket |
+| Los límites de la API (nombre 100, descripción 200, 100 líneas) son conservadores | Decidido por el founder hasta confirmar el límite del proveedor; subirlos no rompe a ningún cliente |
 
-### 7.3 Actualizar las líneas de un pedido (nueva revisión)
+### Cuando algo falla al vender o al configurar
 
-`PUT /api/integrations/v1/orders/{referenciaExterna}/lines`. Reemplaza las líneas y el total por las de
-la revisión que envía el cliente. Solo opera sobre pedidos creados por la API (con `externalRef`).
-
-Ejemplo (datos del cliente):
-
-```json
-{
-  "revisionReferencia": "rev-0042-2",
-  "revisionNumero": 2,
-  "total": "1021.00",
-  "lineas": [
-    { "referenciaExterna": "det-1", "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa", "descripcion": "Camiseta sublimado Dry", "cantidad": 6, "precioUnitario": "33.00",
-      "modificadores": [{ "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-10", "cantidad": 1 }, { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }] },
-    { "referenciaExterna": "det-2", "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa", "descripcion": "Camiseta sublimado Dry", "cantidad": 16, "precioUnitario": "38.00",
-      "modificadores": [{ "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-m", "cantidad": 1 }, { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }] },
-    { "referenciaExterna": "det-3", "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa", "descripcion": "Camiseta sublimado Dry", "cantidad": 5, "precioUnitario": "43.00",
-      "modificadores": [{ "modificadorReferencia": "mod-talla", "opcionReferencia": "talla-xl", "cantidad": 1 }, { "modificadorReferencia": "mod-manga-larga", "cantidad": 1 }] }
-  ]
-}
-```
-
-Comprobación del total: 6 × 33.00 + 16 × 38.00 + 5 × 43.00 = 198.00 + 608.00 + 215.00 = 1021.00
-(respecto de 7.2, la línea `det-3` pasó de 4 a 5 unidades).
-
-Respuesta `200`: el pedido completo con el formato de 7.2 más `"revisionAplicada": 2`.
-
-| Regla | Razón |
+| Situación | Qué ve el usuario |
 | --- | --- |
-| Las líneas se emparejan por su `referenciaExterna`: se actualizan las que existen, se crean las nuevas y las ausentes **se eliminan en el ERP** | El cuerpo es el estado completo de la revisión; el historial de revisiones vive en el cliente |
-| Misma `revisionReferencia` y `revisionNumero` que la aplicada: `200` con el estado actual | Idempotencia por referencia de revisión |
-| `revisionNumero` menor al aplicado: `409 REVISION_OBSOLETA` | Una petición vieja no debe pisar una revisión más nueva si llega tarde |
-| Mismo `revisionNumero` con otra `revisionReferencia` (o la misma referencia con otro número): `409 REVISION_EN_CONFLICTO` | «Obsoleta» le diría al cliente que envíe una más nueva, y no es el caso: es un error de numeración del cliente que solo se corrige renumerando |
-| Pedido con comprobante emitido: `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas |
-| Misma transacción, con el pedido bloqueado, que recalcula `Order.total` con `recalculateOrderTotals` y verifica que cuadre con el `total` enviado (`422 TOTAL_NO_COINCIDE` si no) | Es el único punto que recalcula totales |
-| Solo pedidos creados por la API (con `externalRef`); uno creado en el ERP: `404` | La API no toca lo creado en el ERP |
-| Con abonos ya cobrados la revisión se acepta y el saldo pasa a ser el nuevo total menos lo pagado; el cliente lee el estado de pago por sus vistas | El cobro es del ERP. Si el total baja de lo pagado, está pendiente (§12) |
+| Guardar un modificador: éxito | «Modificador guardado» y el panel se cierra sobre la fila |
+| Guardar un modificador: rechazo | El panel sigue abierto con lo escrito y el motivo junto al campo |
+| Guardar un modificador: sin conexión / sin respuesta | «No se pudo guardar. Revisa la conexión y vuelve a intentar» / «No sabemos si se guardó. Recarga el catálogo antes de repetir», con **Recargar** |
+| Enviar una ronda o una venta con una opción desactivada, un mínimo incumplido o un precio negativo | No se envía nada; la línea queda marcada con el motivo («La opción «Ají» ya no está disponible. Edita la línea», «El modificador «Salsas» ya no está disponible. Edita la línea», «Elige 1 opción en «Punto de cocción»», ««Salsas» admite como máximo 2 opciones») y el resto del borrador o del carrito queda intacto |
+| Nueva venta: el precio del servidor difiere del carrito | La venta no se registra. La línea muestra su precio nuevo con «Precio actualizado» y el aviso «El precio de Hamburguesa clásica cambió. El total ahora es S/ 62.00 (antes S/ 59.00). Revisa y vuelve a cobrar». El medio de pago y los montos escritos se conservan |
 
-### 7.4 Cobro y comprobante: flujo normal del ERP, no la API
+El borrador de mesa se guarda aunque el catálogo haya cambiado (conserva lo elegido con el último precio válido, solo para mostrar); el envío vuelve a valorar y rechaza la línea.
 
-La API **no** registra pagos ni emite comprobantes, y no hay rutas para eso. El cajero cobra el pedido en
-la caja abierta del día desde el ERP (adelanto, abonos y saldo como pagos parciales) y el comprobante se
-emite con el flujo normal. El cliente de API solo lee los pagos y el estado de pago por sus medios de
-solo lectura. Razón: un pedido creado por API debe poder cobrarse y facturarse **exactamente** como uno
-creado en el POS, con un solo flujo que mantener.
+### Bloqueo de lo gestionado por la integración
 
-Lo que el pedido de API tiene al nacer: `status = PENDING`, `paymentStatus = PENDING`, sin `cashShiftId`,
-sin pagos, sin documentos, sin `TableSession` y sin movimientos de stock.
-
-#### Verificado en el código: lo que impide cobrarlo y facturarlo hoy
-
-| # | Hallazgo | Dónde | Efecto en un pedido creado por API |
-| --- | --- | --- | --- |
-| 1 | Cobrar un pedido **ya creado** solo existe como `payTable`, que exige una `TableSession` (mesa, para llevar o delivery). El POS retail crea y cobra en un solo paso | `src/table/payment-repository.ts`, `create` en `src/order/actions.ts` | **No se puede cobrar**: no tiene sesión y ninguna pantalla lo lista |
-| 2 | El cobro es único y por el total: `validatePayments` exige que la suma sea igual al total, `payTable` rechaza si ya hay pagos o documentos («Esta cuenta ya no admite pagos») y la pantalla cobra «siempre la cuenta completa» | `src/order/use-cases/split-payments.ts`, `src/table/payment-repository.ts`, `docs/cobro-de-mesas.md` | **No existen adelanto, abonos ni saldo**: el flujo de hoy no cobra en partes |
-| 3 | `OrderPaymentStatus` solo tiene `PENDING` y `PAID` | `prisma/schema.prisma` | No hay estado «parcial» |
-| 4 | El comprobante se crea en la misma transacción que el pago y, si falla, el pago no se registra. No hay emisión sobre un pedido ya cobrado | `src/table/payment-repository.ts`, `buildAndPersistDocument` | Un abono no puede emitir comprobante; se emite con el pago que salda |
-| 5 | Los totales del turno de caja solo suman pagos de pedidos `PAID` y no cancelados (`validOrderIds`) | `src/cash-shift/db_repository.ts` (`prismaCashShiftToCashShift`, `sumPaymentsAmount`) | Un abono sobre un pedido pendiente **no entra al cierre de caja** aunque el dinero esté en la caja |
-| 6 | Una venta cuenta cuando está `PAID` (o `COMPLETED`) y su fecha es la del cobro | `src/order/use-cases/sales-order-status-filter.ts`, `src/dashboard/db_repository.ts` | Un pedido con abonos no aparece en ventas ni en el dashboard hasta saldarse |
-| 7 | `payTable` sobrescribe `sellerId` con el cajero y `customerId` con el del comprobante | `src/table/payment-repository.ts` | Se pierde el vendedor y el cliente que envió el cliente de API, salvo que el cobro los prellene |
-| 8 | `payTable` descuenta stock al cobrar; solo los productos `SINGLE_PRODUCT` y `PACKAGE_PRODUCT` son «stockeables» | `generate-order-stock-transfer.ts`, `isStockableProduct` | El producto vendido por la API debe ser de tipo servicio; si fuera un producto simple con stock, el cobro podría fallar con «Stock insuficiente» |
-| 9 | Ninguna pantalla lista pedidos pendientes sin sesión: Mesas, Para llevar y Delivery listan sesiones, y `sales_reports` lista pagados y cancelados | `src/table/db_repository.ts`, `src/order/use-cases/sales-order-status-filter.ts` | El cajero no tiene dónde encontrar el pedido para cobrarlo |
-| 10 | `Order.cashShiftId` es una sola caja; `Payment.cashShiftId` es por pago. `payTable` toma la caja abierta de la empresa (`sharedCashShift`) | `prisma/schema.prisma`, `src/table/payment-repository.ts` | Con abonos en días distintos, las cajas de cada pago no coinciden con la del pedido |
-
-Que el pedido nazca sin caja **no** es un impedimento: `Order.cashShiftId` es opcional y el cobro la asigna.
-
-#### Lo que hay que construir en el ERP (no en la API)
-
-| Pieza | Qué hace |
-| --- | --- |
-| Cobro de un pedido existente sin sesión | Generaliza `payTable`: bloqueo de fila, total esperado, caja abierta, mismos medios de pago (efectivo, tarjeta, billetera, combinado) |
-| Pagos parciales | Un pago de monto positivo y no mayor al saldo; saldo = total − Σ pagos; `validatePayments` deja de exigir la igualdad con el total en este flujo |
-| Estado de pago parcial | Un valor nuevo (`PARTIAL`) en `OrderPaymentStatus`, o derivarlo de «pendiente con pagos». Se usa el valor nuevo: un estado explícito evita deducirlo de los pagos en cada consulta. Hay que revisar todo lo que compara `paymentStatus` (los archivos de §10) |
-| Comprobante | Se emite con el pago que lleva el saldo a cero, en la misma transacción, como hoy; boleta o factura y cliente se eligen ahí. Un abono no emite comprobante |
-| Caja y reportes | El cierre de caja suma los pagos de pedidos con abonos; las ventas siguen contándose al saldarse (el detalle está pendiente, §12) |
-| Pantalla de pedidos por cobrar | Lista pedidos pendientes o parciales sin sesión, con su saldo; el cajero elige uno y cobra (dónde vive esa pantalla está pendiente, §12) |
-| Prellenado | El cobro conserva vendedor y cliente del pedido y solo los cambia si el cajero lo decide |
-
-## 8. Cómo se ven en el comprobante y en la UI del ERP
-
-### Comprobante, ticket y PDF
-
-`src/document/document-lines.ts` es la proyección única para FactPro, PDF, ticket y térmica
-(`src/printing/receipt-builder.ts`, `src/document/factpro/gateway.ts`). Se amplía `DocumentLine` con
-`description` y `modifiers`, y todos los destinos leen de ahí.
-
-| Destino | Cómo se ve |
-| --- | --- |
-| Línea del comprobante electrónico (FactPro) | Un solo ítem por línea: nombre del producto + `description` + modificadores («Modificador: opción», o solo el nombre si no tiene opciones), con cantidad y precio unitario final. El largo máximo del texto del ítem está a confirmar con FactPro |
-| Ticket y PDF | El mismo texto, con los modificadores en sublíneas indentadas («+ Extra queso», «+ Salsas: Ají»; con cantidad, «+ Extra queso ×2») |
-| Costo de lo elegido | Solo con `priceSource = CATALOG` y distinto de cero, junto a la sublínea («+ Extra queso S/ 3.00», «− Sin papas S/ 2.00») |
-| Nota libre | No va al comprobante, como hoy |
-| Comanda de cocina | Modificadores bajo el nombre del plato, tomados de `OrderItemModifier` mediante `OrderRoundItem.orderItemId` (ya único), y después la nota como «Obs:»; no hace falta otra copia |
-| Totales | No cambian: salen del precio unitario final de cada línea |
-
-Los modificadores no generan ítems tributarios propios: un ítem aparte con precio cero o parcial
-descuadraría el comprobante.
-
-### UI
-
-| Pantalla | Cambio |
-| --- | --- |
-| Ficha de producto | Sección «Modificadores»: asignar y ordenar los modificadores activos (según `docs/design/product-drawer.md` y `DESIGN.md`) |
-| Catálogo de modificadores (nueva, en configuración) | Crear y editar modificadores del ERP: nombre, **costo** (si no tiene opciones) u **opciones** con su costo, y mínimo y máximo de opciones. Los gestionados por la integración se listan con la insignia «Gestionado por <nombre>» (`INTEGRATION_NAME`) |
-| Selector al agregar un producto (POS, mesas, rondas) | Si el producto tiene modificadores activos, un selector antes de agregar: un modificador sin opciones es una casilla con cantidad; uno con opciones, una lista de opciones. Sin modificadores, el comportamiento actual. El campo de nota libre se mantiene |
-| Carrito, borrador de mesa y detalle de pedido | Cada línea muestra sus modificadores; el botón «+» actúa sobre esa línea |
-
-### Bloquear la edición de lo gestionado por la integración
-
-**Recomendación: bloquearla en el servidor** (decidido por el founder). Razón: pedir que no se edite
-deja una sobrescritura silenciosa en la siguiente sincronización; bloquear cuesta poco porque
-`externalRef` ya marca la fila.
+**Decisión: bloquear en el servidor** (decidido por el founder). Razón: pedir que no se edite deja una sobrescritura silenciosa en la siguiente sincronización; bloquear cuesta poco porque `externalRef` ya marca la fila.
 
 | Qué | Regla |
 | --- | --- |
-| Modificadores y opciones con `externalRef` no nulo | Campos deshabilitados; las acciones de servidor rechazan con «Lo administra una integración externa (<nombre>)» (sin el paréntesis si `INTEGRATION_NAME` no está configurada) |
-| Asignar o quitar un modificador gestionado de un producto desde el ERP | Bloqueado: las asignaciones las manda la integración |
-| Dónde se aplica | En la acción de servidor y en el repositorio, no solo en el formulario; la UI solo lo refleja |
-| Pedidos y líneas gestionados por la integración | Los usuarios no editan sus productos ni precios; sí pueden cobrarlos con los flujos normales; la cancelación está pendiente (§12) |
-| Un producto que solo vende la integración | El administrador puede ocultarlo del POS con `hidden`, que ya existe |
+| Modificadores y opciones con `externalRef` | No se crean, editan, desactivan, asignan ni quitan desde el ERP. El servidor lo rechaza aunque se intente fuera de la pantalla, con «Lo administra una integración externa (Tienda Web)» (sin el paréntesis si `INTEGRATION_NAME` no está configurada). La escritura del catálogo solo actualiza filas sin `externalRef`, así que ni una carrera toca lo gestionado |
+| Asignaciones gestionadas | Guardar la ficha conserva las asignaciones gestionadas y solo escribe las del ERP |
+| Pedidos y líneas gestionados | No se editan ni se anulan desde el ERP; se cobran con el flujo de [`pedidos-por-cobrar.md`](pedidos-por-cobrar.md) |
 
 ## 9. Ejemplos de punta a punta
 
 ### 9.1 Restaurante (`CATALOG`)
 
-El mozo toma dos hamburguesas desde la mesa. Producto «Hamburguesa clásica» (`DISH`), precio 25.00, con
-cuatro modificadores asignados:
+«Hamburguesa clásica» (`DISH`), precio 25.00, con cuatro modificadores asignados:
 
 | Modificador | Opciones y costo | Mín. / máx. |
 | --- | --- | --- |
@@ -701,209 +294,73 @@ cuatro modificadores asignados:
 | Salsas | Mayonesa 1.00 · Ají 1.50 | 0 / 2 |
 | Sin papas | Sin opciones, costo −2.00 | 0 / 1 |
 
-La ronda llega al servidor sin ningún importe (el servidor los lee de la base):
-
-```json
-{
-  "roundId": "5a0e…",
-  "tableId": "t-12",
-  "items": [
-    {
-      "productId": "p-hamburguesa",
-      "quantity": 2,
-      "notes": "sin cebolla, bien picante",
-      "modifiers": [
-        { "modifierId": "m-coccion", "optionId": "o-bien-cocido", "quantity": 1 },
-        { "modifierId": "m-extra-queso", "quantity": 1 },
-        { "modifierId": "m-salsas", "optionId": "o-aji", "quantity": 1 }
-      ]
-    }
-  ]
-}
-```
+El mozo agrega dos hamburguesas con «Bien cocido», «Extra queso» y «Ají», y la nota «sin cebolla, bien picante». La ronda llega al servidor sin ningún importe; cada ítem lleva `modifiers: [{ modifierId, optionId?, quantity }]` (un modificador sin opciones va sin `optionId`) y el servidor lee los costos de la base.
 
 | Resultado | Valor |
 | --- | --- |
 | Precio unitario | 25.00 + 0.00 + 3.00 + 1.50 = **29.50**; total de la línea 59.00 |
 | `OrderItem` | `productPrice = 29.50`, `basePrice = 25.00`, `priceSource = CATALOG`, `notes = "sin cebolla, bien picante"` |
 | `OrderItemModifier` | «Punto de cocción» / «Bien cocido» / 0.00 · «Extra queso» (sin opción) / 3.00 · «Salsas» / «Ají» / 1.50, cada uno con cantidad 1 |
-| Otra hamburguesa con «Jugoso» y sin extras | Es **otra línea** (otra huella); la misma elección en distinto orden se suma a esta |
+| Otra hamburguesa con «Jugoso» y sin extras | Es **otra línea**; por ser plato, ni la misma elección se suma |
 
-Comanda de cocina:
+Comanda:
 
 ```text
 2 x Hamburguesa clásica
-   Punto de cocción: Bien cocido
-   + Extra queso
-   Salsas: Ají
+   · Punto de cocción: Bien cocido
+   · Extra queso
+   · Salsas: Ají
    Obs: sin cebolla, bien picante
 ```
 
-Línea del comprobante: «Hamburguesa clásica · Punto de cocción: Bien cocido · Extra queso · Salsas: Ají»,
-cantidad 2, precio unitario 29.50, total 59.00. En el ticket impreso las sublíneas muestran «+ Extra queso
-S/ 3.00» y «+ Salsas: Ají S/ 1.50»; la opción con costo 0.00 no muestra importe. La nota no va al
-comprobante.
+Comprobante electrónico: «Hamburguesa clásica · Punto de cocción: Bien cocido · Extra queso · Salsas: Ají», cantidad 2, precio unitario 29.50, total 59.00. El ticket muestra «· Extra queso   + S/ 3.00» y «· Salsas: Ají   + S/ 1.50»; la opción de costo 0.00 no muestra importe. La nota no va al comprobante.
 
-### 9.2 Cliente de API (`PROVIDED`)
+### 9.2 Integración (`PROVIDED`)
 
-**Datos de un cliente concreto, no conceptos del ERP.** El cliente sincronizó los modificadores del 7.1 y
-el pedido del 7.2; el cajero lo cobra después en el ERP. Para la línea `det-1`:
+La integración sincronizó «Tamaño de bebida» (opciones «Chica» −5.00, «Mediana» 0.00, «Grande» 5.00) y «Postre extra» (sin opciones, 10.00), y creó el pedido «web-2042» del ejemplo B de [`api-integraciones.md`](api-integraciones.md). Para su línea `det-1`:
 
 | Resultado | Valor |
 | --- | --- |
 | Precio unitario | **33.00**, el que envió el cliente (calculó 28.00 − 5.00 + 10.00 con sus reglas); el ERP no lo recalcula |
-| `OrderItem` | `productPrice = 33.00`, `basePrice = null`, `priceSource = PROVIDED`, `externalRef = "det-1"`, `notes = "Entregar en bolsa individual"` |
-| `OrderItemModifier` | «Talla» / «10» / −5.00 y «Manga larga» (sin opción) / 10.00, cantidad 1; informativos, no suman |
-| Línea del comprobante | «Servicio de confección · Camiseta sublimado Dry · Talla: 10 · Manga larga», cantidad 6, precio unitario 33.00, total 198.00; sin importes por modificador porque no suman al precio |
+| `OrderItem` | `productPrice = 33.00`, `basePrice = null`, `priceSource = PROVIDED`, `externalRef = "det-1"`, `description = "Evento del sábado · Entrega 15:00"`, `notes = "Entregar en bolsas separadas"` |
+| `OrderItemModifier` | «Tamaño de bebida» / «Chica» / −5.00 y «Postre extra» (sin opción) / 10.00, cantidad 1; informativos, no suman |
+| Comprobante electrónico | «Combo familiar · Evento del sábado · Entrega 15:00 · Tamaño de bebida: Chica · Postre extra», cantidad 6, precio unitario 33.00, total 198.00; sin importes por modificador |
 
-El pedido se cobra y se factura luego con el flujo normal del ERP (§7.4).
+El pedido se cobra y se factura luego en el ERP ([`pedidos-por-cobrar.md`](pedidos-por-cobrar.md)).
 
-## 10. Impacto
+## 10. Datos existentes y límites conocidos
 
-### Migración
-
-- Una migración Prisma aditiva: 4 tablas nuevas (`Modifier`, `ModifierOption`, `ProductModifier`,
-  `OrderItemModifier`; sin tablas de clientes de API), un enum `PriceSource`, un índice único
-  parcial en SQL (una opción implícita activa por modificador) y columnas nuevas en `OrderItem` y
-  `Order`. El estado de pago parcial (§7.4) añade un valor al enum `OrderPaymentStatus`.
-- Sin reescritura de datos ni bloqueos largos: todas las columnas son nulas o con valor por defecto.
-- Se informa en el PR, porque `npm run build` aplica migraciones (`AGENTS.md`).
-- Variables de entorno nuevas del ERP: `INTEGRATION_API_TOKEN`, `INTEGRATION_COMPANY_ID` y `INTEGRATION_NAME`
-  (opcional); se documentan en `.env.example` sin valores reales. Sin las dos obligatorias, las rutas de la
-  integración responden 503.
-- Quien lea `public` por vistas no se ve afectado mientras no se cambien columnas existentes; conviene
-  avisarle antes del despliegue.
-
-### Datos existentes
-
-| Dato | Efecto |
+| Dato existente | Efecto |
 | --- | --- |
-| `OrderItem` existentes | `modifiersKey = ""`, `priceSource = CATALOG`, sin filas de `OrderItemModifier`; `notes` intacto; se ven igual que hoy |
-| Productos existentes | Sin modificadores asignados; la venta no cambia hasta que se asigne uno |
-| Borradores de mesa abiertos (`TableSession.draft`) | Elementos sin `modifiers` se leen como lista vacía |
-| Comprobantes ya emitidos | No se tocan |
+| Líneas vendidas antes de los modificadores | `modifiersKey = ""`, `priceSource = CATALOG`, sin copias; se ven como siempre |
+| Productos | Sin modificadores asignados hasta que se asigne uno |
+| Borradores de mesa abiertos | Un elemento sin modificadores se lee como lista vacía |
+| Comandas guardadas sin modificadores | Se leen como lista vacía |
+| Comprobantes emitidos | No se tocan |
 
-### Código afectado
-
-Lo de §5, más:
-
-- Nuevo módulo `src/modifier/` (esquemas Zod, repositorio, casos de uso de catálogo, helper de
-  `modifiersKey`) y la autenticación de la integración (token fijo y empresa única, leídos de variables de entorno).
-- Rutas nuevas bajo `src/app/api/integrations/v1/`, cuyos casos de uso comparten validación con las
-  acciones de sesión.
-- Cobro de pedidos sin sesión, pagos parciales y pantalla de pedidos por cobrar (§7.4), con cambios en
-  `src/table/payment-repository.ts`, `src/order/use-cases/split-payments.ts`,
-  `src/cash-shift/db_repository.ts` y todo lo que compara `paymentStatus` (`src/order/db_repository.ts`,
-  `src/order/rounds/db_repository.ts`, `src/table/db_repository.ts`, `src/delivery/db_repository.ts`,
-  `src/dashboard/db_repository.ts`, `src/document/db_repository.ts`,
-  `src/order/use-cases/sales-order-status-filter.ts`).
-- `src/document/document-lines.ts`, `src/printing/receipt-builder.ts`,
-  `src/printing/create-kitchen-ticket-content.tsx` y `src/document/factpro/gateway.ts` (§8).
-- `src/order/actions.ts` (`create`): validar y calcular precio de modificadores en servidor para `CATALOG`.
-
-### Pruebas (títulos)
-
-Dinero y autorización primero, en `src/modifier/__TEST__/` y `src/order/__TEST__/`:
-
-- suma el costo de lo elegido al precio unitario en `CATALOG`, con costo cero y con costo negativo
-- rechaza un precio unitario negativo por costos negativos
-- ignora el precio enviado por una sesión de usuario
-- respeta `precioUnitario` y no suma costos en `PROVIDED`
-- rechaza `PROVIDED` sin el token de la integración
-- un modificador sin opciones se elige sin opción y uno con opciones la exige
-- rechaza modificadores no asignados, inactivos o fuera de `minSelect`/`maxSelect` en `CATALOG`
-- pasar un modificador de sin opciones a con opciones no altera pedidos ya vendidos
-- la nota libre se conserva en la línea junto a los modificadores y no cambia el precio ni la huella
-- no fusiona el mismo producto con modificadores distintos, en carrito, mesa y rondas
-- fusiona el mismo producto con los mismos modificadores en distinto orden
-- conserva el nombre y el costo de lo elegido aunque el catálogo cambie
-- cancelar parte de una línea con modificadores recalcula con el precio final
-- sincronizar dos veces el mismo modificador no duplica ni cambia nada
-- rechaza un modificador con `costo` y `opciones` a la vez
-- una opción ausente del cuerpo se desactiva y no se borra
-- un token ausente o distinto responde 401
-- sin `INTEGRATION_API_TOKEN` o sin `INTEGRATION_COMPANY_ID` las rutas responden 503 y no ejecutan nada
-- un `companyId` distinto de `INTEGRATION_COMPANY_ID` responde 403 y no escribe en ninguna empresa
-- el token se compara en tiempo constante, también con tokens de distinto largo
-- sin `companyId` en el cuerpo, todo se crea en `INTEGRATION_COMPANY_ID`
-- la API no actualiza modificadores ni pedidos creados en el ERP (sin `externalRef`)
-- la misma `referenciaExterna` de opción puede existir en dos modificadores y cada línea resuelve la de su modificador
-- un modificador u opción inactivo en una línea nueva responde `MODIFICADOR_INACTIVO` / `OPCION_INACTIVA`, y se acepta en una línea que ya lo tenía
-- una revisión con otra `revisionReferencia` y el mismo `revisionNumero` responde `REVISION_EN_CONFLICTO` y no cambia nada
-- una revisión con abonos cambia el saldo; con comprobante responde `PEDIDO_CON_COMPROBANTE`
-- una línea ausente de la revisión se elimina del pedido
-- los límites de largo y de cantidad de la API responden `400 SOLICITUD_INVALIDA`
-- referenciar un producto solo por `id`: un producto de otra empresa responde 404
-- crear dos veces el mismo pedido devuelve el original; revisión vieja responde 409
-- una actualización de líneas con total que no cuadra no cambia nada
-- rechaza una cantidad decimal en un producto por unidad y acepta decimales en uno por peso
-- un pedido creado por la API se cobra en caja y emite comprobante igual que uno del POS
-- un abono deja el pedido en pago parcial y no emite comprobante
-- el pago que salda emite el comprobante en la misma transacción
-- un abono entra en el cierre de caja del turno en que se cobró
-- no permite cobrar más que el saldo ni cobrar dos veces el mismo saldo
-- el cobro conserva el vendedor y el cliente del pedido
-- un modificador gestionado por un cliente no se edita desde acciones de sesión
-
-### Riesgos
-
-| Riesgo | Mitigación |
+| Límite conocido | Consecuencia |
 | --- | --- |
-| Quedan lugares que fusionan por `productId` y suman líneas distintas | La lista de §5 sale de buscar `productId` y `quantity +`; la prueba de no fusión cubre carrito, mesa y rondas; revisar en el PR |
-| `productPrice` pasa a significar «precio final con modificadores» | Queda documentado aquí; es la razón de que los cálculos no cambien |
-| La opción implícita aparece donde no debe (listados, selector) | Todo acceso de UI y API filtra `implicit` y muestra «el costo del modificador»; probar ambos caminos |
-| Un restaurante reemplaza sus «extras» de texto por modificadores y la nota queda duplicada | La nota se mantiene; es decisión del negocio qué pasa a modificador (se asignan al producto cuando quiera) |
-| El nombre del producto en comprobantes se lee vivo, no copiado | Fuera de este alcance; los modificadores sí se copian. Conviene abrirlo como tarea aparte |
-| Reportes por producto (`src/dashboard`) pierden detalle si un cliente vende todo con un solo producto | Aceptable al inicio; si hace falta, reportar por `OrderItemModifier` o `description` |
-| Sobrescritura por edición manual | Bloqueo en servidor (§8) |
+| El nombre del producto en comprobantes se lee vivo, no copiado | Un cambio de nombre del producto cambia la reimpresión de comprobantes viejos; los modificadores sí se copian |
+| Los reportes agrupan por producto, no por modificador u opción | «Cuántos extra queso se vendieron» no se responde desde el Dashboard |
+| No existe asignar un modificador a varios productos desde el catálogo | Se asigna desde la ficha de cada producto |
+| Los modificadores no descuentan stock ni tienen unidad | Si hace falta, se modela como un producto agregado a la línea |
+| No hay pantalla de cocina con las líneas por preparar | Los modificadores se ven en la comanda impresa |
 | Un pedido llega antes que su modificador | `422 MODIFICADOR_DESCONOCIDO`; el cliente sincroniza primero |
-| Límites de largo del comprobante electrónico (FactPro) sin confirmar | La API usa límites conservadores (`api-integraciones.md`) marcados «a confirmar con FactPro»; subirlos después no rompe a ningún cliente |
-| El flujo de cobro de hoy no cobra en partes ni sin sesión | Es trabajo del ERP y hay que hacerlo antes de que un cliente de API venda de verdad (§7.4); sin él, los pedidos de API no se pueden cobrar |
-| El abono no entra en el cierre de caja ni en reportes mientras el pedido no esté `PAID` | Cambio explícito en caja y reportes (§7.4); el detalle está pendiente (§12) |
-| Pedidos de API pendientes durante semanas contaminan listados de pendientes | Pantalla propia de pedidos por cobrar; no reutilizar la sesión de Para llevar |
-| Token fijo filtrado o que debe rotarse | **Rotación**: cambiar `INTEGRATION_API_TOKEN` en el ERP y en el cliente y redesplegar ambos; mientras los dos valores no coincidan, las peticiones responden 401. No hay expiración ni refresco: tratarlo como secreto y no guardarlo en el repositorio |
-| El ERP se despliega sin las variables de la integración | Las rutas responden 503 y no se abren; probar el despliegue con la variable ausente |
-| Una segunda integración o empresa exige volver a introducir clientes y alcance | Se acepta: hoy hay una sola. Añadir `companyId` opcional ya está previsto; migrar `externalRef` a un cliente sería un cambio posterior |
-| `Order.companyId` es nulo en datos antiguos | Las rutas nuevas la exigen y filtran por ella; no se corrigen los datos antiguos aquí |
+| Una segunda integración o empresa | Exige volver a introducir clientes de API y alcance; `companyId` opcional en el cuerpo ya está previsto |
+| Token fijo filtrado o que debe rotarse | Rotación: cambiar `INTEGRATION_API_TOKEN` en el ERP y en el cliente y redesplegar ambos. No hay expiración: tratarlo como secreto y nunca guardarlo en el repositorio |
 
-## 11. Decisiones del contrato de la API
+## 11. Decisiones
 
-Decididas por el founder; el detalle y la razón de cada una están en
-[`api-integraciones.md`](api-integraciones.md) (§7).
-
-| Tema | Decisión |
-| --- | --- |
-| Producto | Se referencia solo por `id`; no hay `sku` ni `SKU_AMBIGUO` |
-| Referencias | Una para el modificador y otra para cada opción, única dentro de su modificador; la línea nombra las dos |
-| `descripcion` de la línea | Se acepta: texto libre que sale en el comprobante, distinto de `notas` |
-| Revisión con abonos | Se acepta; el saldo es el nuevo total menos lo pagado |
-| Revisión con comprobante | `409 PEDIDO_CON_COMPROBANTE` |
-| Línea ausente de la revisión | Se elimina en el ERP |
-| Mismo `revisionNumero` con otra `revisionReferencia` | `409 REVISION_EN_CONFLICTO` (código propio: no es una revisión vieja) |
-| Modificador u opción inactivo en una línea nueva | `MODIFICADOR_INACTIVO` y `OPCION_INACTIVA` |
-| Límites de largo y de cantidad | Los de `api-integraciones.md`; los de nombres, `descripcion` y líneas por petición, conservadores y **a confirmar con FactPro** |
-| Precio | La API siempre respeta `precioUnitario`; el ERP no calcula precios por la API |
-| Comprobante del pedido de la API | Se emite con el pago que salda el pedido, como hoy |
-
-## 12. Decisiones pendientes del ERP
-
-No son decisiones de la API sino del ERP; ninguna cambia el contrato de la API.
-
-1. **Alcance del restaurante.** ¿Este trabajo entrega también el selector de modificadores del restaurante
-   (POS, mesas, comandas) o solo el modelo y la API, dejando esa UI para después? El modelo es el mismo;
-   cambia cuánta UI entra primero.
-2. **Cobro en partes de pedidos sin sesión** (§7.4). Hoy el flujo no cobra en partes ni sin sesión.
-   Pendiente decidir:
-   - Si se construye como parte de este trabajo o antes, como tarea propia. Sin él, un pedido de la API no se
-     puede cobrar.
-   - **Pantalla de pedidos por cobrar:** una pantalla nueva o reutilizar Para llevar de Mesas. Los pedidos de
-     la API pueden quedar pendientes semanas y Para llevar es para pedidos del día.
-   - **Abonos en caja y en ventas:** el abono es dinero que entra a la caja ese día (se plantea sumarlo al
-     cierre por fecha de pago), pero la venta se cuenta al saldarse. Falta decidir si se acepta esa
-     separación entre «cobrado en el turno» y «venta pagada».
-   - **Recibo del abono:** si el abono entrega algún recibo (no emite comprobante; eso ya está decidido).
-   - **Cancelación:** si un usuario del ERP puede cancelar un pedido gestionado por la integración o solo la
-     integración; qué pasa con los abonos de un pedido cancelado; y si, al retirarse la integración, lo que
-     gestionaba queda bloqueado para siempre o el administrador puede «tomar control» (quitar `externalRef`).
-   - **Total menor a lo pagado:** si una revisión deja el total por debajo de lo ya cobrado, cómo lo resuelve
-     el cajero (devolución, saldo a favor o nota).
+| Tema | Decisión | Razón |
+| --- | --- | --- |
+| Producto en la API | Se referencia solo por `id`; no hay `sku` | El SKU no es único en el esquema; hacerlo único cambiaría el catálogo |
+| Referencias | Una para el modificador y otra para cada opción, única dentro de su modificador | Dos modificadores pueden repetir el nombre de una opción sin choque |
+| `descripcion` de la línea | Se acepta: texto libre que sale en el comprobante, distinto de `notas` | La nota nunca se imprime en el comprobante |
+| Revisión con abonos | Se acepta; el saldo es el nuevo total menos lo pagado | El cobro es del ERP y el cliente no queda bloqueado por un abono |
+| Revisión con comprobante | `409 PEDIDO_CON_COMPROBANTE` | Un comprobante emitido no se cambia por líneas |
+| Precio | La API siempre respeta `precioUnitario` y el ERP solo verifica el total | El cliente es dueño de su regla de precio |
+| Alcance del restaurante | El selector en Nueva venta, mesas y rondas, las líneas con modificadores en carrito y borrador, la comanda, el catálogo y la sección de la ficha son parte del ERP | Decidido por el founder |
+| Catálogo y asignación | El catálogo vive en Configuración y lo usan administrador y cajero; la asignación se hace solo desde la ficha de producto | Un solo lugar para asignar; el cajero configura la carta antes del servicio |
+| Nota del selector | «Nota para cocina o barra», como en el borrador de mesa; no existe en Nueva venta | Mismo nombre en todas las superficies; Nueva venta no genera comanda |
+| Notas al sumar líneas | Se unen con « · » y se avisa antes de agregar | Ninguna nota se pierde sin aviso |
+| Aviso de precio negativo en la ficha | No impide guardar; la regla se aplica al vender | Que el precio quede negativo depende de lo que se elija en cada venta |

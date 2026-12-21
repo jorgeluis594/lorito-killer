@@ -4,7 +4,7 @@ Reglas de la pantalla de cobro de una mesa (`src/table/components/table-payment-
 
 ## Medios de pago en caja
 
-Caja cobra con efectivo, tarjeta (débito o crédito), billetera o combinado. Se cobra siempre la cuenta completa.
+Caja cobra con efectivo, tarjeta (débito o crédito), billetera o combinado. Una mesa se cobra siempre por la cuenta completa. Los pedidos de la integración sin sesión usan esta misma pantalla con abonos y saldo, y estas reglas se aplican al monto que se cobra (ver [pedidos por cobrar](pedidos-por-cobrar.md)).
 
 ### Efectivo
 

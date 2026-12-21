@@ -8,7 +8,13 @@ info:
 
     Principio: el ERP no conoce el dominio del cliente; solo productos, modificadores, opciones y costos.
     El cliente no escribe pagos ni comprobantes: el pedido se cobra y se factura con el flujo normal del ERP.
-    El precio unitario de cada línea lo fija el cliente y el ERP lo guarda tal cual.
+    El precio unitario de cada línea lo fija el cliente y el ERP lo guarda tal cual: no lo recalcula ni lo
+    compara con el catálogo; solo verifica que el total sea la suma de los subtotales de línea, cada uno
+    redondeado a dos decimales (mitad hacia arriba). Los pedidos de esta API no se anulan desde el ERP.
+
+    Orden de las comprobaciones: configuración (503), token (401), JSON (400), `companyId` del cuerpo (403),
+    parámetro de ruta (400), formato del cuerpo (400) y reglas de la ruta (404, 409, 422). Un campo
+    desconocido en el cuerpo se ignora.
 
     Autenticación: token Bearer fijo (variable `INTEGRATION_API_TOKEN` del ERP) y una única empresa
     (`INTEGRATION_COMPANY_ID`); el cliente no envía `companyId`. Sin esas variables configuradas, toda ruta
@@ -17,8 +23,8 @@ info:
     Idempotencia: toda escritura lleva una `referenciaExterna`; repetir la petición con la misma referencia
     nunca duplica. Ante un 5xx o un corte de red, el cliente repite la misma petición con la misma referencia.
 
-    Los ejemplos con datos de un cliente concreto (restaurante, o un cliente que fija el precio con reglas
-    propias) son datos del cliente, no conceptos del ERP.
+    Los ejemplos (un restaurante, una tienda en línea que fija el precio con reglas propias y una venta por
+    peso) son datos ficticios del cliente, no conceptos del ERP.
 
     Documento hermano: `api-integraciones.md`; ambos dicen lo mismo.
 servers:
@@ -48,9 +54,9 @@ paths:
         - name: referenciaExterna
           in: path
           required: true
-          description: Identificador del modificador en el cliente
+          description: Identificador del modificador en el cliente. Fuera de 1 a 100 caracteres responde 400
           schema:
-            type: string
+            $ref: '#/components/schemas/Referencia'
       requestBody:
         required: true
         content:
@@ -107,9 +113,9 @@ paths:
                     ]
                   }
               clienteConOpciones:
-                summary: B. Cliente que fija el precio (datos del cliente) · modificador con opciones · mod-talla
+                summary: B. Cliente que fija el precio (datos del cliente) · modificador con opciones · mod-bebida
                 value: {
-                    "nombre": "Talla",
+                    "nombre": "Tamaño de bebida",
                     "minimo": 1,
                     "maximo": 1,
                     "activo": true,
@@ -119,22 +125,22 @@ paths:
                     ],
                     "opciones": [
                       {
-                        "referenciaExterna": "talla-10",
-                        "nombre": "10",
+                        "referenciaExterna": "beb-chica",
+                        "nombre": "Chica",
                         "costo": "-5.00",
                         "activo": true,
                         "orden": 1
                       },
                       {
-                        "referenciaExterna": "talla-m",
-                        "nombre": "M",
+                        "referenciaExterna": "beb-mediana",
+                        "nombre": "Mediana",
                         "costo": "0.00",
                         "activo": true,
                         "orden": 2
                       },
                       {
-                        "referenciaExterna": "talla-xl",
-                        "nombre": "XL",
+                        "referenciaExterna": "beb-grande",
+                        "nombre": "Grande",
                         "costo": "5.00",
                         "activo": true,
                         "orden": 3
@@ -142,9 +148,9 @@ paths:
                     ]
                   }
               clienteSinOpciones:
-                summary: B. Cliente que fija el precio (datos del cliente) · modificador sin opciones · mod-manga-larga
+                summary: B. Cliente que fija el precio (datos del cliente) · modificador sin opciones · mod-postre
                 value: {
-                    "nombre": "Manga larga",
+                    "nombre": "Postre extra",
                     "costo": "10.00",
                     "minimo": 0,
                     "maximo": 1,
@@ -205,36 +211,36 @@ paths:
                       "opciones": []
                     }
                 clienteConOpciones:
-                  summary: B. Cliente que fija el precio (datos del cliente) · mod-talla
+                  summary: B. Cliente que fija el precio (datos del cliente) · mod-bebida
                   value: {
                       "id": "d0000000-0000-0000-0000-000000000001",
-                      "referenciaExterna": "mod-talla",
+                      "referenciaExterna": "mod-bebida",
                       "creado": true,
                       "activo": true,
                       "costo": null,
                       "opciones": [
                         {
                           "id": "d0000000-0000-0000-0000-0000000000a1",
-                          "referenciaExterna": "talla-10",
+                          "referenciaExterna": "beb-chica",
                           "activo": true
                         },
                         {
                           "id": "d0000000-0000-0000-0000-0000000000a2",
-                          "referenciaExterna": "talla-m",
+                          "referenciaExterna": "beb-mediana",
                           "activo": true
                         },
                         {
                           "id": "d0000000-0000-0000-0000-0000000000a3",
-                          "referenciaExterna": "talla-xl",
+                          "referenciaExterna": "beb-grande",
                           "activo": true
                         }
                       ]
                     }
                 clienteSinOpciones:
-                  summary: B. Cliente que fija el precio (datos del cliente) · mod-manga-larga
+                  summary: B. Cliente que fija el precio (datos del cliente) · mod-postre
                   value: {
                       "id": "d0000000-0000-0000-0000-000000000002",
-                      "referenciaExterna": "mod-manga-larga",
+                      "referenciaExterna": "mod-postre",
                       "creado": true,
                       "activo": true,
                       "costo": "10.00",
@@ -340,7 +346,7 @@ paths:
               clienteQueFijaElPrecio:
                 summary: B. Cliente que fija el precio (datos del cliente) · total 978.00
                 value: {
-                    "referenciaExterna": "pedido-0042",
+                    "referenciaExterna": "web-2042",
                     "clienteId": "a3c1d9e2-0000-0000-0000-000000000042",
                     "vendedorId": "3d9b7a10-0000-0000-0000-000000000017",
                     "total": "978.00",
@@ -348,18 +354,18 @@ paths:
                       {
                         "referenciaExterna": "det-1",
                         "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-                        "descripcion": "Camiseta sublimado Dry",
-                        "notas": "Entregar en bolsa individual",
+                        "descripcion": "Evento del sábado · Entrega 15:00",
+                        "notas": "Entregar en bolsas separadas",
                         "cantidad": 6,
                         "precioUnitario": "33.00",
                         "modificadores": [
                           {
-                            "modificadorReferencia": "mod-talla",
-                            "opcionReferencia": "talla-10",
+                            "modificadorReferencia": "mod-bebida",
+                            "opcionReferencia": "beb-chica",
                             "cantidad": 1
                           },
                           {
-                            "modificadorReferencia": "mod-manga-larga",
+                            "modificadorReferencia": "mod-postre",
                             "cantidad": 1
                           }
                         ]
@@ -367,17 +373,17 @@ paths:
                       {
                         "referenciaExterna": "det-2",
                         "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-                        "descripcion": "Camiseta sublimado Dry",
+                        "descripcion": "Evento del sábado · Entrega 15:00",
                         "cantidad": 16,
                         "precioUnitario": "38.00",
                         "modificadores": [
                           {
-                            "modificadorReferencia": "mod-talla",
-                            "opcionReferencia": "talla-m",
+                            "modificadorReferencia": "mod-bebida",
+                            "opcionReferencia": "beb-mediana",
                             "cantidad": 1
                           },
                           {
-                            "modificadorReferencia": "mod-manga-larga",
+                            "modificadorReferencia": "mod-postre",
                             "cantidad": 1
                           }
                         ]
@@ -385,20 +391,43 @@ paths:
                       {
                         "referenciaExterna": "det-3",
                         "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-                        "descripcion": "Camiseta sublimado Dry",
+                        "descripcion": "Evento del sábado · Entrega 15:00",
                         "cantidad": 4,
                         "precioUnitario": "43.00",
                         "modificadores": [
                           {
-                            "modificadorReferencia": "mod-talla",
-                            "opcionReferencia": "talla-xl",
+                            "modificadorReferencia": "mod-bebida",
+                            "opcionReferencia": "beb-grande",
                             "cantidad": 1
                           },
                           {
-                            "modificadorReferencia": "mod-manga-larga",
+                            "modificadorReferencia": "mod-postre",
                             "cantidad": 1
                           }
                         ]
+                      }
+                    ]
+                  }
+              ventaPorPeso:
+                summary: C. Venta por peso (datos del cliente) · subtotales redondeados · total 38.97
+                description: |
+                  0.375 × 42.90 = 16.0875 → 16.09 y 1.25 × 18.30 = 22.875 → 22.88; el total es 38.97. Un total
+                  de 38.96 responde 422 `TOTAL_NO_COINCIDE`.
+                value: {
+                    "referenciaExterna": "web-3005",
+                    "total": "38.97",
+                    "lineas": [
+                      {
+                        "referenciaExterna": "kg-1",
+                        "productoId": "9a4f0b21-0000-0000-0000-00000000d001",
+                        "cantidad": 0.375,
+                        "precioUnitario": "42.90"
+                      },
+                      {
+                        "referenciaExterna": "kg-2",
+                        "productoId": "9a4f0b21-0000-0000-0000-00000000d002",
+                        "cantidad": 1.25,
+                        "precioUnitario": "18.30"
                       }
                     ]
                   }
@@ -513,7 +542,7 @@ paths:
                   summary: B. Cliente que fija el precio (datos del cliente)
                   value: {
                       "id": "e91b44f0-0000-0000-0000-000000000042",
-                      "referenciaExterna": "pedido-0042",
+                      "referenciaExterna": "web-2042",
                       "reutilizado": false,
                       "total": "978.00",
                       "estado": "PENDING",
@@ -525,20 +554,20 @@ paths:
                           "cantidad": 6,
                           "precioUnitario": "33.00",
                           "subtotal": "198.00",
-                          "descripcion": "Camiseta sublimado Dry",
-                          "notas": "Entregar en bolsa individual",
+                          "descripcion": "Evento del sábado · Entrega 15:00",
+                          "notas": "Entregar en bolsas separadas",
                           "modificadores": [
                             {
-                              "modificador": "Talla",
-                              "modificadorReferencia": "mod-talla",
-                              "opcion": "10",
-                              "opcionReferencia": "talla-10",
+                              "modificador": "Tamaño de bebida",
+                              "modificadorReferencia": "mod-bebida",
+                              "opcion": "Chica",
+                              "opcionReferencia": "beb-chica",
                               "cantidad": 1,
                               "costo": "-5.00"
                             },
                             {
-                              "modificador": "Manga larga",
-                              "modificadorReferencia": "mod-manga-larga",
+                              "modificador": "Postre extra",
+                              "modificadorReferencia": "mod-postre",
                               "opcion": null,
                               "opcionReferencia": null,
                               "cantidad": 1,
@@ -552,20 +581,20 @@ paths:
                           "cantidad": 16,
                           "precioUnitario": "38.00",
                           "subtotal": "608.00",
-                          "descripcion": "Camiseta sublimado Dry",
+                          "descripcion": "Evento del sábado · Entrega 15:00",
                           "notas": null,
                           "modificadores": [
                             {
-                              "modificador": "Talla",
-                              "modificadorReferencia": "mod-talla",
-                              "opcion": "M",
-                              "opcionReferencia": "talla-m",
+                              "modificador": "Tamaño de bebida",
+                              "modificadorReferencia": "mod-bebida",
+                              "opcion": "Mediana",
+                              "opcionReferencia": "beb-mediana",
                               "cantidad": 1,
                               "costo": "0.00"
                             },
                             {
-                              "modificador": "Manga larga",
-                              "modificadorReferencia": "mod-manga-larga",
+                              "modificador": "Postre extra",
+                              "modificadorReferencia": "mod-postre",
                               "opcion": null,
                               "opcionReferencia": null,
                               "cantidad": 1,
@@ -579,20 +608,20 @@ paths:
                           "cantidad": 4,
                           "precioUnitario": "43.00",
                           "subtotal": "172.00",
-                          "descripcion": "Camiseta sublimado Dry",
+                          "descripcion": "Evento del sábado · Entrega 15:00",
                           "notas": null,
                           "modificadores": [
                             {
-                              "modificador": "Talla",
-                              "modificadorReferencia": "mod-talla",
-                              "opcion": "XL",
-                              "opcionReferencia": "talla-xl",
+                              "modificador": "Tamaño de bebida",
+                              "modificadorReferencia": "mod-bebida",
+                              "opcion": "Grande",
+                              "opcionReferencia": "beb-grande",
                               "cantidad": 1,
                               "costo": "5.00"
                             },
                             {
-                              "modificador": "Manga larga",
-                              "modificadorReferencia": "mod-manga-larga",
+                              "modificador": "Postre extra",
+                              "modificadorReferencia": "mod-postre",
                               "opcion": null,
                               "opcionReferencia": null,
                               "cantidad": 1,
@@ -632,14 +661,17 @@ paths:
         estado actual (`reutilizado: true`). Un `revisionNumero` menor al aplicado responde 409
         `REVISION_OBSOLETA`; el mismo número con otra `revisionReferencia` (o la misma referencia con otro
         número) responde 409 `REVISION_EN_CONFLICTO`. Un pedido con comprobante emitido responde 409 `PEDIDO_CON_COMPROBANTE`.
-        Con abonos ya cobrados la revisión se acepta y el saldo es el nuevo total menos lo pagado.
+        Las reglas de revisión se evalúan en ese orden: reintento (200 aunque el pedido ya tenga comprobante),
+        conflicto, obsoleta y comprobante emitido.
+        Con abonos ya cobrados la revisión se acepta y el saldo es el nuevo total menos lo pagado; si el total
+        queda por debajo de lo pagado, el pedido queda «Pagado de más» en el ERP y no se cobra ni se factura.
       parameters:
         - name: referenciaExterna
           in: path
           required: true
-          description: '`referenciaExterna` del pedido creado con `POST /orders`. Pedido inexistente o creado en el ERP: 404'
+          description: '`referenciaExterna` del pedido creado con `POST /orders`. Pedido inexistente o creado en el ERP: 404. Fuera de 1 a 100 caracteres: 400'
           schema:
-            type: string
+            $ref: '#/components/schemas/Referencia'
       requestBody:
         required: true
         content:
@@ -715,27 +747,27 @@ paths:
                     ]
                   }
               clienteQueFijaElPrecio:
-                summary: B. Cliente que fija el precio (datos del cliente) · pedido-0042 · total 1021.00
+                summary: B. Cliente que fija el precio (datos del cliente) · web-2042 · total 1021.00
                 value: {
-                    "revisionReferencia": "rev-0042-2",
+                    "revisionReferencia": "rev-2042-2",
                     "revisionNumero": 2,
                     "total": "1021.00",
                     "lineas": [
                       {
                         "referenciaExterna": "det-1",
                         "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-                        "descripcion": "Camiseta sublimado Dry",
-                        "notas": "Entregar en bolsa individual",
+                        "descripcion": "Evento del sábado · Entrega 15:00",
+                        "notas": "Entregar en bolsas separadas",
                         "cantidad": 6,
                         "precioUnitario": "33.00",
                         "modificadores": [
                           {
-                            "modificadorReferencia": "mod-talla",
-                            "opcionReferencia": "talla-10",
+                            "modificadorReferencia": "mod-bebida",
+                            "opcionReferencia": "beb-chica",
                             "cantidad": 1
                           },
                           {
-                            "modificadorReferencia": "mod-manga-larga",
+                            "modificadorReferencia": "mod-postre",
                             "cantidad": 1
                           }
                         ]
@@ -743,17 +775,17 @@ paths:
                       {
                         "referenciaExterna": "det-2",
                         "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-                        "descripcion": "Camiseta sublimado Dry",
+                        "descripcion": "Evento del sábado · Entrega 15:00",
                         "cantidad": 16,
                         "precioUnitario": "38.00",
                         "modificadores": [
                           {
-                            "modificadorReferencia": "mod-talla",
-                            "opcionReferencia": "talla-m",
+                            "modificadorReferencia": "mod-bebida",
+                            "opcionReferencia": "beb-mediana",
                             "cantidad": 1
                           },
                           {
-                            "modificadorReferencia": "mod-manga-larga",
+                            "modificadorReferencia": "mod-postre",
                             "cantidad": 1
                           }
                         ]
@@ -761,17 +793,17 @@ paths:
                       {
                         "referenciaExterna": "det-3",
                         "productoId": "5b2e0c11-0000-0000-0000-00000000aaaa",
-                        "descripcion": "Camiseta sublimado Dry",
+                        "descripcion": "Evento del sábado · Entrega 15:00",
                         "cantidad": 5,
                         "precioUnitario": "43.00",
                         "modificadores": [
                           {
-                            "modificadorReferencia": "mod-talla",
-                            "opcionReferencia": "talla-xl",
+                            "modificadorReferencia": "mod-bebida",
+                            "opcionReferencia": "beb-grande",
                             "cantidad": 1
                           },
                           {
-                            "modificadorReferencia": "mod-manga-larga",
+                            "modificadorReferencia": "mod-postre",
                             "cantidad": 1
                           }
                         ]
@@ -892,7 +924,7 @@ paths:
                   summary: B. Cliente que fija el precio (datos del cliente)
                   value: {
                       "id": "e91b44f0-0000-0000-0000-000000000042",
-                      "referenciaExterna": "pedido-0042",
+                      "referenciaExterna": "web-2042",
                       "reutilizado": false,
                       "total": "1021.00",
                       "estado": "PENDING",
@@ -905,20 +937,20 @@ paths:
                           "cantidad": 6,
                           "precioUnitario": "33.00",
                           "subtotal": "198.00",
-                          "descripcion": "Camiseta sublimado Dry",
-                          "notas": "Entregar en bolsa individual",
+                          "descripcion": "Evento del sábado · Entrega 15:00",
+                          "notas": "Entregar en bolsas separadas",
                           "modificadores": [
                             {
-                              "modificador": "Talla",
-                              "modificadorReferencia": "mod-talla",
-                              "opcion": "10",
-                              "opcionReferencia": "talla-10",
+                              "modificador": "Tamaño de bebida",
+                              "modificadorReferencia": "mod-bebida",
+                              "opcion": "Chica",
+                              "opcionReferencia": "beb-chica",
                               "cantidad": 1,
                               "costo": "-5.00"
                             },
                             {
-                              "modificador": "Manga larga",
-                              "modificadorReferencia": "mod-manga-larga",
+                              "modificador": "Postre extra",
+                              "modificadorReferencia": "mod-postre",
                               "opcion": null,
                               "opcionReferencia": null,
                               "cantidad": 1,
@@ -932,20 +964,20 @@ paths:
                           "cantidad": 16,
                           "precioUnitario": "38.00",
                           "subtotal": "608.00",
-                          "descripcion": "Camiseta sublimado Dry",
+                          "descripcion": "Evento del sábado · Entrega 15:00",
                           "notas": null,
                           "modificadores": [
                             {
-                              "modificador": "Talla",
-                              "modificadorReferencia": "mod-talla",
-                              "opcion": "M",
-                              "opcionReferencia": "talla-m",
+                              "modificador": "Tamaño de bebida",
+                              "modificadorReferencia": "mod-bebida",
+                              "opcion": "Mediana",
+                              "opcionReferencia": "beb-mediana",
                               "cantidad": 1,
                               "costo": "0.00"
                             },
                             {
-                              "modificador": "Manga larga",
-                              "modificadorReferencia": "mod-manga-larga",
+                              "modificador": "Postre extra",
+                              "modificadorReferencia": "mod-postre",
                               "opcion": null,
                               "opcionReferencia": null,
                               "cantidad": 1,
@@ -959,20 +991,20 @@ paths:
                           "cantidad": 5,
                           "precioUnitario": "43.00",
                           "subtotal": "215.00",
-                          "descripcion": "Camiseta sublimado Dry",
+                          "descripcion": "Evento del sábado · Entrega 15:00",
                           "notas": null,
                           "modificadores": [
                             {
-                              "modificador": "Talla",
-                              "modificadorReferencia": "mod-talla",
-                              "opcion": "XL",
-                              "opcionReferencia": "talla-xl",
+                              "modificador": "Tamaño de bebida",
+                              "modificadorReferencia": "mod-bebida",
+                              "opcion": "Grande",
+                              "opcionReferencia": "beb-grande",
                               "cantidad": 1,
                               "costo": "5.00"
                             },
                             {
-                              "modificador": "Manga larga",
-                              "modificadorReferencia": "mod-manga-larga",
+                              "modificador": "Postre extra",
+                              "modificadorReferencia": "mod-postre",
                               "opcion": null,
                               "opcionReferencia": null,
                               "cantidad": 1,
@@ -1021,8 +1053,29 @@ components:
                   mensaje: Un modificador lleva costo u opciones, no ambos
                   detalle:
                     - campo: costo
+            totalNegativo:
+              value:
+                error:
+                  codigo: SOLICITUD_INVALIDA
+                  mensaje: La solicitud no es válida
+                  detalle:
+                    - campo: total
+            referenciaRepetida:
+              value:
+                error:
+                  codigo: SOLICITUD_INVALIDA
+                  mensaje: La solicitud no es válida
+                  detalle:
+                    - campo: lineas[2].referenciaExterna
+                      valor: lin-1
     NoAutenticado:
       description: Token ausente o distinto del configurado
+      headers:
+        WWW-Authenticate:
+          description: Siempre `Bearer`
+          schema:
+            type: string
+            const: Bearer
       content:
         application/json:
           schema:
@@ -1032,7 +1085,7 @@ components:
               value:
                 error:
                   codigo: NO_AUTENTICADO
-                  mensaje: Token inválido
+                  mensaje: El token de autenticación no es válido
     Prohibido:
       description: El `companyId` del cuerpo es distinto de la empresa configurada
       content:
@@ -1044,7 +1097,7 @@ components:
               value:
                 error:
                   codigo: EMPRESA_NO_PERMITIDA
-                  mensaje: La empresa enviada no es la de la integración
+                  mensaje: La integración no puede escribir en esa empresa
     NoEncontrado:
       description: Pedido, cliente, vendedor o producto inexistente en esa empresa, o pedido creado en el ERP
       content:
@@ -1056,7 +1109,10 @@ components:
               value:
                 error:
                   codigo: NO_ENCONTRADO
-                  mensaje: Producto inexistente en la empresa
+                  mensaje: Un producto no existe en la empresa
+                  detalle:
+                    - campo: lineas[0].productoId
+                      valor: 7c1d2e44-0000-0000-0000-00000000c009
     Conflicto:
       description: Conflicto de estado
       content:
@@ -1068,17 +1124,17 @@ components:
               value:
                 error:
                   codigo: REVISION_OBSOLETA
-                  mensaje: La revisión enviada es anterior a la aplicada
+                  mensaje: Ya se aplicó una revisión más nueva
             pedidoConComprobante:
               value:
                 error:
                   codigo: PEDIDO_CON_COMPROBANTE
-                  mensaje: El pedido ya tiene un comprobante emitido
+                  mensaje: El pedido ya tiene un comprobante y no admite revisiones
             revisionEnConflicto:
               value:
                 error:
                   codigo: REVISION_EN_CONFLICTO
-                  mensaje: Ya hay una revisión con ese número y otra referencia
+                  mensaje: 'La revisión entra en conflicto con la ya aplicada: comparten número o referencia. Renumérala'
     ReglaIncumplida:
       description: Regla de negocio incumplida
       content:
@@ -1090,7 +1146,7 @@ components:
               value: {
                   "error": {
                     "codigo": "OPCION_DESCONOCIDA",
-                    "mensaje": "Texto legible para mostrar",
+                    "mensaje": "Una elección de modificador no es válida",
                     "detalle": [
                       {
                         "campo": "lineas[1].modificadores[0].opcionReferencia",
@@ -1103,7 +1159,26 @@ components:
               value:
                 error:
                   codigo: TOTAL_NO_COINCIDE
-                  mensaje: El total no coincide con la suma de las líneas
+                  mensaje: El total no coincide con la suma de los subtotales de las líneas (cantidad × precio unitario, cada uno redondeado a 2 decimales)
+                  detalle:
+                    - campo: total
+                      valor: '38.96'
+            precioInvalido:
+              value:
+                error:
+                  codigo: PRECIO_INVALIDO
+                  mensaje: El precio unitario no puede ser negativo
+                  detalle:
+                    - campo: lineas[0].precioUnitario
+                      valor: '-1.00'
+            cantidadInvalida:
+              value:
+                error:
+                  codigo: CANTIDAD_INVALIDA
+                  mensaje: La cantidad debe ser mayor que 0, y entera si el producto es por unidad
+                  detalle:
+                    - campo: lineas[0].cantidad
+                      valor: 1.5
     NoConfigurado:
       description: El ERP no tiene configurados el token o la empresa de la integración (`INTEGRATION_API_TOKEN`, `INTEGRATION_COMPANY_ID`); no se ejecutó nada
       content:
@@ -1115,7 +1190,7 @@ components:
               value:
                 error:
                   codigo: INTEGRACION_NO_CONFIGURADA
-                  mensaje: La integración no está configurada
+                  mensaje: La integración no está configurada en el ERP
     ErrorInterno:
       description: Fallo del ERP; el resultado es dudoso. Repetir la misma petición con la misma `referenciaExterna`
       content:
@@ -1137,15 +1212,24 @@ components:
     ImporteNoNegativo:
       type: string
       pattern: '^\d+\.\d{2}$'
-      description: Texto decimal con exactamente dos decimales, punto como separador, mayor o igual a cero
+      description: Texto decimal con exactamente dos decimales, punto como separador, mayor o igual a cero. Con signo responde 400
       examples: ['33.00']
+    Costo:
+      type: string
+      pattern: '^-?\d{1,8}\.\d{2}$'
+      description: Importe de un modificador o de una opción, con hasta 8 dígitos enteros (lo que cabe en la columna del costo). Puede ser cero o negativo
+      examples: ['3.00', '-2.00']
+    Referencia:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: Identificador del cliente, texto libre
     OpcionRequest:
       type: object
       required: [referenciaExterna, nombre, costo]
       properties:
         referenciaExterna:
-          type: string
-          maxLength: 100
+          $ref: '#/components/schemas/Referencia'
           description: Única dentro de este modificador; repetida en el cuerpo responde 400. Dos modificadores distintos pueden usar la misma referencia de opción
         nombre:
           type: string
@@ -1153,7 +1237,7 @@ components:
           maxLength: 100
           description: Máximo conservador, a confirmar con FactPro
         costo:
-          $ref: '#/components/schemas/Importe'
+          $ref: '#/components/schemas/Costo'
         activo:
           type: boolean
           default: true
@@ -1175,8 +1259,8 @@ components:
           maxLength: 100
           description: Máximo conservador, a confirmar con FactPro
         costo:
-          $ref: '#/components/schemas/Importe'
-          description: Obligatorio si no hay `opciones`. Con `opciones` responde 400 `COSTO_Y_OPCIONES`
+          $ref: '#/components/schemas/Costo'
+          description: Obligatorio si no hay `opciones`. Con `opciones` responde 400 `COSTO_Y_OPCIONES`; sin `costo` ni `opciones`, 400 `SOLICITUD_INVALIDA`
         opciones:
           type: array
           minItems: 1
@@ -1188,12 +1272,12 @@ components:
           type: integer
           minimum: 0
           default: 0
-          description: Opciones distintas como mínimo. En un modificador sin opciones, 0 o 1
+          description: Opciones distintas como mínimo. En un modificador sin opciones, 0 o 1 y no mayor que `maximo`; si no, 400
         maximo:
           type: [integer, 'null']
           minimum: 0
           default: null
-          description: Opciones distintas como máximo; `null` = sin límite. En un modificador sin opciones, 0 o 1
+          description: Opciones distintas como máximo; `null` = sin límite. En un modificador sin opciones, 0, 1 o `null`; si no, 400
         activo:
           type: boolean
           default: true
@@ -1207,7 +1291,7 @@ components:
           items:
             type: string
             format: uuid
-          description: '`id` de los productos a los que se asigna; puede ser `[]`. Reemplaza las asignaciones de este modificador. Un producto oculto del POS se puede asignar; inexistente en la empresa responde 404'
+          description: '`id` de los productos a los que se asigna; puede ser `[]`. Reemplaza las asignaciones de este modificador. Un `id` repetido se asigna una vez. Un producto oculto del POS se puede asignar; inexistente en la empresa responde 404'
       oneOf:
         - required: [costo]
         - required: [opciones]
@@ -1247,16 +1331,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OpcionResponse'
-          description: Una por opción, desactivadas incluidas; vacía si el modificador no tiene opciones
+          description: Una por cada opción que la API sincronizó en este modificador, desactivadas incluidas. Vacía si el modificador siempre fue sin opciones; si pasó de `opciones` a `costo`, lista las anteriores desactivadas
     ModificadorElegidoRequest:
       type: object
       required: [modificadorReferencia]
       properties:
         modificadorReferencia:
-          type: string
+          $ref: '#/components/schemas/Referencia'
           description: Referencia de un modificador ya sincronizado. Inexistente responde 422 `MODIFICADOR_DESCONOCIDO`; inactivo en una línea nueva, 422 `MODIFICADOR_INACTIVO`
         opcionReferencia:
-          type: string
+          $ref: '#/components/schemas/Referencia'
           description: Obligatoria si el modificador tiene opciones (`OPCION_REQUERIDA`); prohibida si no tiene (`OPCION_NO_APLICA`). Inexistente en ese modificador responde 422 `OPCION_DESCONOCIDA`; inactiva en una línea nueva, 422 `OPCION_INACTIVA`
         cantidad:
           type: integer
@@ -1268,8 +1352,7 @@ components:
       required: [referenciaExterna, productoId, cantidad, precioUnitario]
       properties:
         referenciaExterna:
-          type: string
-          maxLength: 100
+          $ref: '#/components/schemas/Referencia'
           description: Única dentro del pedido; repetida responde 400
         productoId:
           type: string
@@ -1285,11 +1368,10 @@ components:
           description: Nota libre de la línea; no afecta precio ni identidad ni va al comprobante
         cantidad:
           type: number
-          exclusiveMinimum: 0
-          description: Entera si el producto es por unidad, decimal si es por peso; si no, 422 `CANTIDAD_INVALIDA`
+          description: Mayor que 0; entera si el producto es por unidad, decimal si es por peso. Una cantidad cero, negativa o decimal en un producto por unidad responde 422 `CANTIDAD_INVALIDA` (no 400)
         precioUnitario:
-          $ref: '#/components/schemas/ImporteNoNegativo'
-          description: El ERP lo guarda tal cual; no suma costos ni recalcula
+          $ref: '#/components/schemas/Importe'
+          description: Mayor o igual a cero; negativo responde 422 `PRECIO_INVALIDO` (no 400). El ERP lo guarda tal cual; no suma costos, no recalcula y no lo compara con el catálogo
         modificadores:
           type: array
           maxItems: 20
@@ -1304,7 +1386,7 @@ components:
           format: uuid
           description: No se envía; la empresa es la configurada en el ERP (`INTEGRATION_COMPANY_ID`). Si viene y es distinta, 403 `EMPRESA_NO_PERMITIDA`
         referenciaExterna:
-          type: string
+          $ref: '#/components/schemas/Referencia'
           description: Identificador del pedido en el cliente; clave de idempotencia
         clienteId:
           type: string
@@ -1313,10 +1395,10 @@ components:
         vendedorId:
           type: string
           format: uuid
-          description: Usuario vendedor del ERP, de la misma empresa; si no existe, 404
+          description: Usuario del ERP de la misma empresa, que queda como vendedor del pedido; si no existe, 404
         total:
           $ref: '#/components/schemas/ImporteNoNegativo'
-          description: Debe igualar la suma de `cantidad` × `precioUnitario` de las líneas; si no, 422 `TOTAL_NO_COINCIDE`
+          description: No negativo (con signo, 400 `SOLICITUD_INVALIDA`). Debe ser exactamente la suma de los subtotales de las líneas, cada uno `cantidad` × `precioUnitario` redondeado a dos decimales, mitad hacia arriba; si no, 422 `TOTAL_NO_COINCIDE`
         lineas:
           type: array
           minItems: 1
@@ -1332,15 +1414,15 @@ components:
           format: uuid
           description: No se envía; la empresa es la configurada en el ERP (`INTEGRATION_COMPANY_ID`). Si viene y es distinta, 403 `EMPRESA_NO_PERMITIDA`
         revisionReferencia:
-          type: string
+          $ref: '#/components/schemas/Referencia'
           description: Identificador de la revisión en el cliente; clave de idempotencia
         revisionNumero:
           type: integer
           minimum: 1
-          description: Número de la revisión; crece con cada revisión. Menor al aplicado responde 409 `REVISION_OBSOLETA`; igual al aplicado con otra `revisionReferencia`, 409 `REVISION_EN_CONFLICTO`
+          description: Número de la revisión; crece con cada revisión. Menor al aplicado responde 409 `REVISION_OBSOLETA`; igual al aplicado con otra `revisionReferencia`, o la misma `revisionReferencia` con otro número, 409 `REVISION_EN_CONFLICTO`
         total:
           $ref: '#/components/schemas/ImporteNoNegativo'
-          description: Debe igualar la suma de `cantidad` × `precioUnitario` de las líneas; si no, 422 `TOTAL_NO_COINCIDE`
+          description: No negativo (con signo, 400 `SOLICITUD_INVALIDA`). Debe ser exactamente la suma de los subtotales de las líneas, cada uno `cantidad` × `precioUnitario` redondeado a dos decimales, mitad hacia arriba; si no, 422 `TOTAL_NO_COINCIDE`
         lineas:
           type: array
           minItems: 1
@@ -1383,7 +1465,7 @@ components:
           $ref: '#/components/schemas/ImporteNoNegativo'
         subtotal:
           $ref: '#/components/schemas/ImporteNoNegativo'
-          description: '`cantidad` × `precioUnitario`'
+          description: '`cantidad` × `precioUnitario`, redondeado a dos decimales, mitad hacia arriba'
         descripcion:
           type: [string, 'null']
         notas:
@@ -1409,10 +1491,12 @@ components:
           $ref: '#/components/schemas/ImporteNoNegativo'
         estado:
           type: string
-          description: Estado del pedido en el ERP (al crear, `PENDING`)
+          description: Estado del pedido en el ERP. `PENDING` al crear; `COMPLETED` cuando el ERP lo cobra completo y emite su comprobante. El ERP puede añadir valores nuevos; el cliente debe tolerarlos
+          examples: [PENDING, COMPLETED]
         estadoPago:
           type: string
-          description: Estado de pago en el ERP (al crear, `PENDING`). El ERP puede añadir valores nuevos; el cliente debe tolerarlos
+          description: Estado de pago en el ERP. `PENDING` al crear, `PARTIAL` con abonos, `PAID` al saldarse. El ERP puede añadir valores nuevos; el cliente debe tolerarlos
+          examples: [PENDING, PARTIAL, PAID]
         lineas:
           type: array
           items:
@@ -1465,7 +1549,10 @@ components:
               description: Opcional; un elemento por campo en falla
               items:
                 type: object
+                required: [campo]
                 properties:
                   campo:
                     type: string
-                  valor: {}
+                    description: Ruta del campo con la notación `lineas[1].modificadores[0].opcionReferencia`
+                  valor:
+                    description: Valor recibido, cuando aplica
