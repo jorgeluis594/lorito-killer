@@ -91,7 +91,7 @@ beforeEach(() => {
 });
 
 describe("listSaleModifiers", () => {
-  test("cada modificador activo viaja una vez con sus opciones activas y el orden de la ficha", async () => {
+  test("cada modificador activo viaja con sus opciones activas y el orden de la ficha", async () => {
     const result = await listSaleModifiers();
     if (!result.success) throw new Error(result.message);
     const { modifiers, products } = result.data;
@@ -136,6 +136,42 @@ describe("listSaleModifiers", () => {
     const back = await listSaleModifiers();
     if (!back.success) throw new Error(back.message);
     expect(back.data.products[f.ids.productA].modifierIds).toEqual([ids.punto, ids.salsas]);
+  });
+
+  test("listSaleModifiers envía cada modificador una sola vez aunque esté asignado a varios productos", async () => {
+    await db().productModifier.create({
+      data: {
+        companyId: f.ids.company,
+        productId: f.ids.productB,
+        modifierId: ids.punto,
+        sortOrder: 5,
+      },
+    });
+    try {
+      const result = await listSaleModifiers();
+      if (!result.success) throw new Error(result.message);
+      const { modifiers, products } = result.data;
+      expect(Object.keys(modifiers).filter((id) => id === ids.punto)).toHaveLength(1);
+      expect(products[f.ids.productA].modifierIds).toContain(ids.punto);
+      expect(products[f.ids.productB].modifierIds).toContain(ids.punto);
+    } finally {
+      await db().productModifier.delete({
+        where: {
+          productId_modifierId: {
+            productId: f.ids.productB,
+            modifierId: ids.punto,
+          },
+        },
+      });
+    }
+  });
+
+  test("un rol sin products:read no recibe el catálogo", async () => {
+    mocks.getSession.mockResolvedValue({
+      user: { ...f.user("waiter"), role: "KITCHEN" },
+    });
+    const result = await listSaleModifiers();
+    expect(result).toMatchObject({ success: false, type: "AuthorizationError" });
   });
 
   test("sin sesión no entrega nada", async () => {

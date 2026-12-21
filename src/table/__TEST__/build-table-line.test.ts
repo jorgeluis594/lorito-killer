@@ -152,3 +152,14 @@ describe("líneas del borrador de mesa con modificadores", () => {
     expect(baseUnitPrice(plainLine({ id: "x", name: "Agua", price: 3 }))).toBe(3);
   });
 });
+
+describe("tipo de línea en el borrador", () => {
+  test("una línea por peso guarda su unidad y un plato guarda que lo es", () => {
+    const kilo = plainLine({ id: "lomo", name: "Lomo fino", price: 40, unit: "kg" });
+    const plato = plainLine({ id: "plato", name: "Plato del día", price: 18, isDish: true });
+    expect(kilo.unit).toBe("kg");
+    expect(plato.isDish).toBe(true);
+    // Sin el dato (borrador viejo) no se inventa.
+    expect(plainLine({ id: "a", name: "Agua", price: 3 }).unit).toBeUndefined();
+  });
+});

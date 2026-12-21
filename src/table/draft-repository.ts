@@ -177,6 +177,7 @@ export async function updateTableDraft(
             name: true,
             price: true,
             productType: true,
+            unitType: true,
           },
         });
         const productMap = new Map(
@@ -204,6 +205,7 @@ export async function updateTableDraft(
                 name: product.name,
                 price: new Prisma.Decimal(product.price),
                 isDish: product.productType === "DISH",
+                unit: product.unitType === "KG" ? "kg" : "unit",
               },
             ]),
           ),

@@ -106,6 +106,46 @@ describe("PriceChanged en Nueva venta", () => {
     expect(next.order.payments).toEqual([cash]);
   });
 
+  test("tras el cambio las sublíneas suman el precio nuevo de la línea", () => {
+    const burger = line("h", "Hamburguesa clásica", 29.5, 1, {
+      basePrice: 26.5,
+      modifiersKey: "queso-implicit:1",
+      modifiers: [queso],
+    });
+    const state = cartState([burger]);
+    const nuevoQueso = { ...queso, cost: 4.5 };
+
+    const next = applyPriceChanged(state, {
+      repriced: [
+        {
+          lineIndex: 0,
+          productPrice: 31,
+          basePrice: 26.5,
+          modifiersKey: "queso-implicit:1",
+          modifiers: [nuevoQueso],
+        },
+      ],
+      message,
+    });
+
+    const item = next.order.orderItems[0];
+    const sublines = (item.modifiers ?? []).reduce(
+      (sum, m) => sum + m.cost * m.quantity,
+      0,
+    );
+    expect(item.modifiers?.[0].cost).toBe(4.5);
+    expect(item.basePrice! + sublines).toBe(item.productPrice);
+    expect(item.productPrice).toBe(31);
+    const html = render({
+      item,
+      increaseQuantity: () => {},
+      decreaseQuantity: () => {},
+      removeOrderItem: () => {},
+    });
+    expect(html).toContain("4.50");
+    expect(html).not.toContain("+ S/ 3.00");
+  });
+
   test("una línea que no cambió de precio no se marca", () => {
     const state = cartState([
       line("a", "Agua", 3),

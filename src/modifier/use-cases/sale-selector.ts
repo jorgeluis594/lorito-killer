@@ -102,9 +102,12 @@ export function productNeedsSelector(
 /**
  * Qué hacer al tocar un producto: `plain` (sin modificadores: se agrega como
  * hoy), `direct` (solo «Siempre incluido»: se agrega con ellos sin abrir el
- * selector), `selector` (hay algo que elegir) o `wait` (las opciones no han
- * cargado: el selector muestra la espera o el error; nunca se agrega sin los
- * obligatorios).
+ * selector), `selector` (hay algo que elegir) o `wait` (las opciones están
+ * cargando: el selector muestra la espera).
+ *
+ * Si el catálogo no cargó (`error`) el producto se agrega como hoy, sin
+ * opciones: un producto sin modificadores nunca queda bloqueado por el
+ * catálogo. La guarda de los obligatorios es el servidor (`LineRejected`).
  */
 export type ProductEntry = "plain" | "direct" | "selector" | "wait";
 
@@ -113,7 +116,8 @@ export function productEntry(
   catalog: SaleModifiersCatalog,
   productId: string,
 ): ProductEntry {
-  if (status !== "ready") return "wait";
+  if (status === "loading") return "wait";
+  if (status === "error") return "plain";
   const entry = catalog.products[productId];
   if (!entry || entry.modifierIds.length === 0) return "plain";
   return entry.needsSelector ? "selector" : "direct";

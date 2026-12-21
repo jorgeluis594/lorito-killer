@@ -6,7 +6,11 @@ import {
   parseWeight,
   type ModifierSelectorBodyProps,
 } from "@/modifier/components/modifier-selector";
-import { modifiersForProduct } from "@/modifier/use-cases/sale-selector";
+import {
+  initialSelectorState,
+  modifiersForProduct,
+  validateSelectorState,
+} from "@/modifier/use-cases/sale-selector";
 import {
   CATALOG,
   HAMBURGUESA,
@@ -68,7 +72,7 @@ describe("ModifierSelector", () => {
     expect(html.indexOf("overflow-y-auto")).toBeLessThan(html.indexOf("Agregar ·"));
   });
 
-  test("al editar una línea el botón dice Actualizar línea y parte de lo elegido", () => {
+  test("Editar opciones abre el selector con lo elegido y Actualizar línea la reemplaza", () => {
     const html = render({
       initial: {
         selections: [
@@ -82,6 +86,18 @@ describe("ModifierSelector", () => {
     expect(html).toContain("Actualizar línea");
     expect(html).toContain("sin cebolla");
     expect(html).toContain('aria-label="Quitar uno de Extra queso"');
+  });
+
+  test("el selector exige el modificador obligatorio", () => {
+    const html = render();
+    // «Punto de cocción» se marca obligatorio y, sin elegir, Agregar no confirma.
+    expect(html).toContain("Obligatorio · elige 1");
+    const modifiers = modifiersForProduct(CATALOG, "hamburguesa");
+    const errors = validateSelectorState(
+      modifiers,
+      initialSelectorState(modifiers),
+    );
+    expect(errors.punto).toBe("Elige 1 opción");
   });
 
   test("una elección única opcional ofrece Ninguna", () => {
@@ -105,7 +121,7 @@ describe("ModifierSelector", () => {
     expect(html).not.toContain('aria-label="Quitar uno de Cubiertos"');
   });
 
-  test("en un producto por peso pide kilos y muestra el costo por kilo", () => {
+  test("en un producto por peso pide kilos y muestra el costo por kg", () => {
     const html = render({
       product: { id: "carne", name: "Lomo", price: 40, unit: "kg" },
       modifiers: modifiersForProduct(CATALOG, "carne"),
@@ -127,7 +143,7 @@ describe("ModifierSelector", () => {
     expect(parseWeight("1.2345")).toBeNull();
   });
 
-  test("avisa antes de agregar cuando las notas se unen", () => {
+  test("avisa antes de sumar a una línea con otra nota", () => {
     const previewMerge = vi.fn(() => ({
       noteNotice: { existing: "bien helada", result: "bien helada · sin hielo" },
       noteTooLong: false,
@@ -165,7 +181,7 @@ describe("ModifierSelector", () => {
     expect(html).not.toContain("Agregar ·");
   });
 
-  test("si no cargan ofrece Reintentar y Cancelar y nunca agrega", () => {
+  test("si las opciones no cargan ofrece Reintentar y no agrega", () => {
     const html = render({ status: "error", modifiers: [] });
     expect(html).toContain(
       "No se pudieron cargar las opciones de Hamburguesa clásica",

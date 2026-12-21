@@ -1,7 +1,7 @@
 import { OrderItem } from "@/order/types";
 import { cn, formatPrice } from "@/lib/utils";
 import { Button } from "@/shared/components/ui/button";
-import { Pencil, Trash2 } from "lucide-react";
+import { SlidersHorizontal, Trash2 } from "lucide-react";
 import { Badge } from "@/shared/components/ui/badge";
 import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
 import type { LineMark } from "@/new-order/store";
@@ -93,7 +93,7 @@ export default function CartItem({
             title="Editar opciones"
             onClick={() => onEditOptions(item)}
           >
-            <Pencil aria-hidden="true" />
+            <SlidersHorizontal aria-hidden="true" />
           </Button>
         )}
         <AddDiscountModal orderItem={item} />

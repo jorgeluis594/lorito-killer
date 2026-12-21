@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import type { RepricedLineInfo } from "@/lib/types";
 import Decimal from "decimal.js";
 import type { ErrorResponse, response, successResponse } from "@/lib/types";
 import { plus } from "@/lib/utils";
@@ -113,7 +114,7 @@ export async function priceRetailOrder(
   const productById = new Map(products.map((p) => [p.id, p]));
 
   const priced: OrderItem[] = [];
-  const repriced: { lineIndex: number; productPrice: number }[] = [];
+  const repriced: RepricedLineInfo[] = [];
   const changedNames: string[] = [];
 
   for (const [lineIndex, item] of order.orderItems.entries()) {
@@ -169,7 +170,13 @@ export async function priceRetailOrder(
     if (!totals.success) return totals;
 
     if (!new Decimal(item.productPrice).eq(result.data.productPrice)) {
-      repriced.push({ lineIndex, productPrice: result.data.productPrice });
+      repriced.push({
+        lineIndex,
+        productPrice: result.data.productPrice,
+        basePrice: result.data.basePrice,
+        modifiersKey: result.data.modifiersKey,
+        modifiers: result.data.modifiers,
+      });
       changedNames.push(product.name);
     }
     priced.push(totals.data);

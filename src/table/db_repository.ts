@@ -193,9 +193,17 @@ function mapPrismaSession(s: PrismaSessionResult): TableSession {
                 | "catalog"
                 | "provided",
               modifiersKey: item.modifiersKey ?? "",
+              // Solo los campos de la copia: nada de ids de fila ni de empresa.
               modifiers: (item.modifiers ?? []).map((modifier) => ({
-                ...modifier,
+                modifierId: modifier.modifierId,
+                optionId: modifier.optionId,
+                modifierName: modifier.modifierName,
+                optionName: modifier.optionName,
+                quantity: modifier.quantity,
                 cost: Number(modifier.cost),
+                modifierExternalRef: modifier.modifierExternalRef,
+                optionExternalRef: modifier.optionExternalRef,
+                sortOrder: modifier.sortOrder,
               })),
               round: roundByOrderItem.get(item.id) ?? 0,
             })),
@@ -535,6 +543,7 @@ export async function findTable(
                 orderItems: {
                   include: {
                     product: { include: { photos: true } },
+                    modifiers: ORDER_ITEM_READ.modifiers,
                   },
                   orderBy: { createdAt: "asc" },
                 },

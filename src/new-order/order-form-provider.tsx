@@ -35,6 +35,7 @@ import {
   mergeSaleLine,
   type MergeResult,
 } from "@/modifier/use-cases/merge-sale-line";
+import type { RepricedLine } from "@/new-order/use-cases/reprice-cart-lines";
 import {
   applyPriceChanged as applyPriceChangedTo,
   markLineRejected as markLineRejectedIn,
@@ -288,7 +289,7 @@ export const useOrderFormActions = (): Actions => {
   };
 
   const applyPriceChanged = (failure: {
-    repriced?: { lineIndex: number; productPrice: number }[];
+    repriced?: RepricedLine[];
     message: string;
   }) => {
     const { order, lineMarks } = orderFormStoreContext.getState();

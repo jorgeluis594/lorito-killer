@@ -128,6 +128,10 @@ export type TableDraftItem = {
   modifiers: OrderItemModifierSnapshot[];
   /** Elecciones tal como llegaron: con ellas se vuelve a valorar al enviar. */
   selections: ModifierSelectionInput[];
+  /** Es un plato: sus líneas nunca se suman. Lo fija el producto, no la grilla. */
+  isDish?: boolean;
+  /** `kg` si el producto se vende por peso: la cantidad se edita en kilos. */
+  unit?: "unit" | "kg";
 };
 
 export type TableWithSession = Table & {

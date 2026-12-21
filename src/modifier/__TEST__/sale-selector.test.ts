@@ -7,6 +7,7 @@ import {
   modifiersForProduct,
   priceSelection,
   primaryActionLabel,
+  productEntry,
   productNeedsSelector,
   selectorReducer,
   selectionsFromSnapshot,
@@ -41,6 +42,16 @@ describe("sale-selector", () => {
   test("lista los modificadores del producto en el orden de la ficha", () => {
     expect(burger.map((m) => m.id)).toEqual(["punto", "queso", "salsas"]);
     expect(modifiersForProduct(CATALOG, "sin-modificadores")).toEqual([]);
+  });
+
+  test("un producto sin modificadores nunca queda bloqueado por el catálogo", () => {
+    // Cargando, el toque espera; si el catálogo falla se agrega como hoy.
+    expect(productEntry("loading", CATALOG, "sin-modificadores")).toBe("wait");
+    expect(productEntry("error", CATALOG, "sin-modificadores")).toBe("plain");
+    expect(productEntry("error", CATALOG, "hamburguesa")).toBe("plain");
+    expect(productEntry("ready", CATALOG, "sin-modificadores")).toBe("plain");
+    expect(productEntry("ready", CATALOG, "hamburguesa")).toBe("selector");
+    expect(productEntry("ready", CATALOG, "para-llevar")).toBe("direct");
   });
 
   test("un producto con solo «Siempre incluido» no abre el selector", () => {

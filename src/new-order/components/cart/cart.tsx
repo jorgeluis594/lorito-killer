@@ -46,6 +46,7 @@ import SaleSelectorHost, {
   type SelectorTarget,
 } from "@/modifier/components/sale-selector-host";
 import type { SaleProductRef } from "@/modifier/components/modifier-selector";
+import SaleModifiersNotice from "@/modifier/components/sale-modifiers-notice";
 import { useSaleModifiers } from "@/modifier/use-sale-modifiers";
 import { selectionsFromSnapshot } from "@/modifier/use-cases/sale-selector";
 import { isDishProduct, isSingleProduct, type Product } from "@/product/types";
@@ -423,6 +424,10 @@ export default function Cart() {
             mobileView === "products" ? "flex" : "hidden",
           )}
         >
+          <SaleModifiersNotice
+            saleModifiers={saleModifiers}
+            className="mb-3 shrink-0"
+          />
           <ProductsSearcher
             saleModifiers={saleModifiers}
             onOpenSelector={openSelectorForProduct}

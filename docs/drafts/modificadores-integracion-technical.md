@@ -256,6 +256,15 @@ cobro (`CollectionResponse`, §6.5) y la anulación de abono (`PaymentVoidRespon
   sigue el orden de la ficha; `needsSelector` es falso si todos los modificadores activos del producto son «Siempre
   incluido». Se carga una vez por pantalla y se recarga tras un
   `LineRejected` o `PriceChanged`.
+- La lectura vive en `src/modifier/sale-catalog-repository.ts` (`readSaleCatalog`), no en `db_repository.ts`; al cliente
+  solo viajan los campos de copia de cada modificador y opción.
+- **Un producto sin modificadores nunca queda bloqueado por el catálogo** (decidido por el coordinador en la ronda de
+  corrección de T10; motivo: el borrador de producto dice que un producto sin modificadores se agrega como hoy). Mientras
+  el catálogo **carga**, el toque espera («Cargando opciones…»). Si **falla**, los productos se agregan como hoy, sin
+  opciones, y la pantalla muestra un aviso que no bloquea con **Reintentar**; el aviso no afirma que un producto tenga
+  opciones. La guarda de los obligatorios que faltan sigue siendo el servidor (`LineRejected`).
+- `PriceChanged` devuelve, por línea, `productPrice`, `basePrice`, `modifiersKey` y la copia vigente de los modificadores:
+  el carrito reemplaza las sublíneas para que la línea sume su precio nuevo.
 
 ### 5.8 `collectOrderPayment`: cobrar o emitir un pedido por cobrar
 
@@ -1834,7 +1843,8 @@ Las dos páginas exigen `payments:create` en el servidor además del proxy; sin 
 5. Tras `PriceChanged`, la línea muestra «Precio actualizado», el aviso da el total nuevo y anterior, y el medio de pago se
    conserva [P19].
 6. En un producto por peso, 0.500 kg a S/ 40.00 con un extra de S/ 4.00 / kg agrega S/ 22.00. Si las opciones no cargan,
-   el selector ofrece **Reintentar** y **Cancelar** y no agrega nada.
+   el selector ofrece **Reintentar** y **Cancelar** y no agrega nada; la pantalla sigue agregando los productos sin
+   modificadores con un aviso **Reintentar** (§5.7).
 **Pruebas:** `modifier-selector.test.tsx`, `cart-price-changed.test.tsx`.
 **Archivos:** `src/modifier/components/modifier-selector.tsx`, `use-sale-modifiers.ts`, `src/modifier/sale-actions.ts`,
 `src/new-order/components/cart/cart-item.tsx`, `src/new-order/components/products-view/*`,

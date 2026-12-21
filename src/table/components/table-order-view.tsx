@@ -14,7 +14,7 @@ import {
   ChevronRight,
   Loader2,
   Minus,
-  Pencil,
+  SlidersHorizontal,
   Plus,
   Search,
   Send,
@@ -40,6 +40,7 @@ import SaleSelectorHost, {
   type SelectorTarget,
 } from "@/modifier/components/sale-selector-host";
 import type { SaleProductRef } from "@/modifier/components/modifier-selector";
+import SaleModifiersNotice from "@/modifier/components/sale-modifiers-notice";
 import { useSaleModifiers } from "@/modifier/use-sale-modifiers";
 import {
   modifiersForProduct,
@@ -127,7 +128,6 @@ export function TableOrderView({
     editingIndex: number | null;
     isDish: boolean;
   }> | null>(null);
-  const dishProductIds = useRef(new Set<string>());
   // `LineRejected`: la línea queda marcada hasta que se edita (su objeto cambia).
   const [rejection, setRejection] = useState<{
     item: TableDraftItem;
@@ -197,15 +197,6 @@ export function TableOrderView({
     };
   }, [query, categoryId, retry]);
 
-  // Qué productos son platos: sus líneas nunca se suman.
-  useEffect(() => {
-    for (const product of products) {
-      if (product.id && isDishProduct(product)) {
-        dishProductIds.current.add(product.id);
-      }
-    }
-  }, [products]);
-
   // Un rechazo al guardar el borrador marca la línea del índice.
   useEffect(() => {
     if (
@@ -247,7 +238,13 @@ export function TableOrderView({
       product.id,
     );
     const isDish = isDishProduct(product);
-    const base = { id: product.id, name: product.name, price: product.price };
+    const base = {
+      id: product.id,
+      name: product.name,
+      price: product.price,
+      isDish,
+      unit: toProductRef(product).unit,
+    };
     // Con algo que elegir, o sin saber aún qué hay: el selector. Nunca se
     // agrega sin los modificadores obligatorios.
     let incoming: TableDraftItem | null = null;
@@ -283,7 +280,7 @@ export function TableOrderView({
         id: item.productId,
         name: item.productName,
         price: baseUnitPrice(item),
-        unit: "unit",
+        unit: item.unit ?? "unit",
       },
       initial: {
         selections: item.selections,
@@ -292,7 +289,7 @@ export function TableOrderView({
       },
       meta: {
         editingIndex: index,
-        isDish: dishProductIds.current.has(item.productId),
+        isDish: item.isDish ?? false,
       },
     });
   }
@@ -521,6 +518,10 @@ export function TableOrderView({
             mobileView === "products" ? "flex" : "hidden",
           )}
         >
+          <SaleModifiersNotice
+            saleModifiers={saleModifiers}
+            className="mb-3 shrink-0"
+          />
           <div className="flex shrink-0 items-center gap-2 px-4 pb-4 pt-4 sm:px-6">
             {showingCategories ? (
               <h2 className="text-lg font-bold">Categorías</h2>
@@ -736,7 +737,7 @@ export function TableOrderView({
                             title="Editar opciones"
                             onClick={() => editOptions(index)}
                           >
-                            <Pencil aria-hidden />
+                            <SlidersHorizontal aria-hidden />
                           </Button>
                         ) : null}
                         <Button
@@ -1035,7 +1036,7 @@ export function TableOrderView({
         onClose={() => setSelector(null)}
         onConfirm={(target, { selections, quantity, notes, line }) => {
           const incoming = lineFromSelection(
-            target.product,
+            { ...target.product, isDish: target.meta.isDish },
             line,
             selections,
             quantity,

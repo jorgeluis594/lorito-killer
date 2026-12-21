@@ -12,7 +12,17 @@ import {
 } from "@/modifier/use-cases/sale-selector";
 import type { TableDraftItem } from "../types";
 
-type ProductRef = { id: string; name: string };
+type ProductRef = {
+  id: string;
+  name: string;
+  isDish?: boolean;
+  unit?: "unit" | "kg";
+};
+
+const kind = (product: ProductRef) => ({
+  ...(product.isDish !== undefined ? { isDish: product.isDish } : {}),
+  ...(product.unit ? { unit: product.unit } : {}),
+});
 
 /** Línea del borrador (o de la ronda de acciones) con lo elegido en el selector. */
 export function lineFromSelection(
@@ -31,6 +41,7 @@ export function lineFromSelection(
     modifiersKey: line.modifiersKey,
     modifiers: line.modifiers,
     selections,
+    ...kind(product),
   };
 }
 
@@ -46,6 +57,7 @@ export const plainLine = (
   modifiersKey: "",
   modifiers: [],
   selections: [],
+  ...kind(product),
 });
 
 /**

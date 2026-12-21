@@ -12,6 +12,7 @@ export type DraftProduct = {
   name: string;
   price: Prisma.Decimal;
   isDish: boolean;
+  unit: "unit" | "kg";
 };
 
 type Priced = Pick<
@@ -123,6 +124,8 @@ export function buildTableDraft(input: {
         quantity: item.quantity,
         notes: item.notes ?? "",
         selections: [...selections],
+        isDish: product.isDish,
+        unit: product.unit,
         ...pricing,
       },
       {
