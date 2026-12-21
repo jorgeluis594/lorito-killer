@@ -23,6 +23,7 @@ export function useTableDraft(session: TableSession) {
   const [failure, setFailure] = useState<{
     message: string;
     type?: ErrorResponse["type"];
+    lineIndex?: number;
   } | null>(null);
   const current = useRef(items);
   const saved = useRef(items);
@@ -69,7 +70,11 @@ export function useTableDraft(session: TableSession) {
             ),
           });
           if (!result.success) {
-            setFailure({ message: result.message, type: result.type });
+            setFailure({
+              message: result.message,
+              type: result.type,
+              lineIndex: result.lineIndex,
+            });
             setStatus("error");
             return false;
           }
@@ -161,6 +166,8 @@ export function useTableDraft(session: TableSession) {
     /** Mensaje del servidor; el que se muestra pasa por `sessionFailureMessage`. */
     error: failure?.message ?? "",
     errorType: failure?.type,
+    /** Índice de la línea que el servidor rechazó (`LineRejected`). */
+    errorLineIndex: failure?.lineIndex,
     reloadSaved,
   };
 }

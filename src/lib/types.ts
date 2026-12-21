@@ -29,9 +29,28 @@ export type ErrorResponse = {
     | "PriceChanged";
   lineIndex?: number;
   modifierIds?: string[];
-  repriced?: { lineIndex: number; productPrice: number }[];
+  repriced?: RepricedLineInfo[];
   total?: number;
   previousTotal?: number;
+};
+
+/** Línea que `PriceChanged` devuelve con el precio y las copias vigentes. */
+export type RepricedLineInfo = {
+  lineIndex: number;
+  productPrice: number;
+  basePrice?: number;
+  modifiersKey?: string;
+  modifiers?: {
+    modifierId: string | null;
+    optionId: string | null;
+    modifierName: string;
+    optionName: string | null;
+    quantity: number;
+    cost: number;
+    modifierExternalRef: string | null;
+    optionExternalRef: string | null;
+    sortOrder: number;
+  }[];
 };
 
 export type response<DataType = any> =

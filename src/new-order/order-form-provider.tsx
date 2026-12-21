@@ -10,6 +10,8 @@ import {
   Actions,
   type AddOrderItemOptions,
   type CartLine,
+  type LineMark,
+  type SaleLineInput,
 } from "./store";
 import {
   PackageProductType,
@@ -33,6 +35,11 @@ import {
   mergeSaleLine,
   type MergeResult,
 } from "@/modifier/use-cases/merge-sale-line";
+import type { RepricedLine } from "@/new-order/use-cases/reprice-cart-lines";
+import {
+  applyPriceChanged as applyPriceChangedTo,
+  markLineRejected as markLineRejectedIn,
+} from "@/new-order/use-cases/apply-server-feedback";
 
 /** Lo que `mergeSaleLine` necesita de una línea: huella y nota siempre presentes. */
 const toCartLine = (item: OrderItem): CartLine => ({
@@ -40,6 +47,18 @@ const toCartLine = (item: OrderItem): CartLine => ({
   modifiersKey: item.modifiersKey ?? "",
   notes: item.notes ?? null,
 });
+
+/** Quita las marcas de líneas que ya no existen y la de la línea que se edita. */
+const pruneMarks = (
+  marks: Record<string, LineMark>,
+  items: ReadonlyArray<{ id: string }>,
+  editedId?: string,
+): Record<string, LineMark> => {
+  const ids = new Set(items.map((item) => item.id));
+  return Object.fromEntries(
+    Object.entries(marks).filter(([id]) => ids.has(id) && id !== editedId),
+  );
+};
 
 const OrderFormStoreContext = createContext<StoreApi<OrderFormStore> | null>(
   null,
@@ -200,8 +219,10 @@ export const useOrderFormActions = (): Actions => {
       source = "selector",
     }: AddOrderItemOptions = {},
   ): MergeResult<CartLine> => {
-    const { order } = orderFormStoreContext.getState();
+    const { order, lineMarks } = orderFormStoreContext.getState();
     const lines = order.orderItems.map(toCartLine);
+    const editedId =
+      editingIndex !== null ? lines[editingIndex]?.id : undefined;
     const result = mergeSaleLine(lines, toCartLine(orderItem), {
       editingIndex,
       isDish,
@@ -224,29 +245,80 @@ export const useOrderFormActions = (): Actions => {
 
     const orderItems = [...result.lines];
     orderItems[targetIndex] = toCartLine(totals.data);
-    orderFormStoreContext.setState({ order: { ...order, orderItems } });
+    orderFormStoreContext.setState({
+      order: { ...order, orderItems },
+      lineMarks: pruneMarks(lineMarks, orderItems, editedId),
+    });
 
     updateTotal();
     stockChecker(orderItems[targetIndex].id);
     return { ...result, lines: orderItems };
   };
 
-  const addProduct = (product: Product, stock?: number) => {
-    const quantity = stock || 1;
-    const netTotal = mul(product.price)(quantity);
+  /** Cambia lo elegido de una línea y su cantidad (**Actualizar línea**). */
+  const updateOrderItemOptions = (
+    orderItemId: string,
+    line: SaleLineInput,
+    quantity: number,
+    { isDish = false }: { isDish?: boolean } = {},
+  ): MergeResult<CartLine> | null => {
+    const { order } = orderFormStoreContext.getState();
+    const index = order.orderItems.findIndex((item) => item.id === orderItemId);
+    if (index === -1) return null;
+    const item = order.orderItems[index];
+    return addOrderItem(
+      {
+        ...item,
+        productPrice: line.productPrice,
+        basePrice: line.basePrice,
+        priceSource: "catalog",
+        modifiersKey: line.modifiersKey,
+        modifiers: line.modifiers,
+        notes: line.notes === undefined ? item.notes : line.notes,
+        quantity,
+      },
+      { editingIndex: index, isDish, source: "selector" },
+    );
+  };
 
-    addOrderItem(
+  const markLineRejected = (lineIndex: number, message: string) => {
+    const { order, lineMarks } = orderFormStoreContext.getState();
+    orderFormStoreContext.setState(
+      markLineRejectedIn({ order, lineMarks }, lineIndex, message),
+    );
+  };
+
+  const applyPriceChanged = (failure: {
+    repriced?: RepricedLine[];
+    message: string;
+  }) => {
+    const { order, lineMarks } = orderFormStoreContext.getState();
+    orderFormStoreContext.setState(
+      applyPriceChangedTo({ order, lineMarks }, failure),
+    );
+  };
+
+  const addProduct = (
+    product: Product,
+    stock?: number,
+    line?: SaleLineInput,
+  ) => {
+    const quantity = stock || 1;
+    const productPrice = line?.productPrice ?? product.price;
+    const netTotal = mul(productPrice)(quantity);
+
+    return addOrderItem(
       {
         id: crypto.randomUUID(),
         productId: product.id!,
         productName: product.name,
         productPhotoUrl: product.photos?.[0]?.url,
-        productPrice: product.price,
-        basePrice: product.price,
+        productPrice,
+        basePrice: line?.basePrice ?? product.price,
         priceSource: "catalog",
-        modifiersKey: "",
-        modifiers: [],
-        notes: null,
+        modifiersKey: line?.modifiersKey ?? "",
+        modifiers: line?.modifiers ?? [],
+        notes: line?.notes ?? null,
         unitType:
           product.type == SingleProductType ? product.unitType : UNIT_UNIT_TYPE,
         quantity,
@@ -254,7 +326,10 @@ export const useOrderFormActions = (): Actions => {
         discountAmount: 0,
         total: netTotal,
       },
-      { source: "grid", isDish: product.type === DishProductType },
+      {
+        source: line ? "selector" : "grid",
+        isDish: product.type === DishProductType,
+      },
     );
   };
 
@@ -314,8 +389,11 @@ export const useOrderFormActions = (): Actions => {
       (item) => item.id !== orderItemId,
     );
 
-    orderFormStoreContext.setState(() => {
-      return { order: { ...order, orderItems: [...order.orderItems] } };
+    orderFormStoreContext.setState((state) => {
+      return {
+        order: { ...order, orderItems: [...order.orderItems] },
+        lineMarks: pruneMarks(state.lineMarks, order.orderItems),
+      };
     });
 
     updateTotal();
@@ -487,6 +565,11 @@ export const useOrderFormActions = (): Actions => {
 
   return {
     addProduct,
+    updateOrderItemOptions,
+    markLineRejected,
+    applyPriceChanged,
+    dismissPriceNotice: () =>
+      orderFormStoreContext.setState({ priceNotice: null }),
     setDocumentType,
     setCustomer,
     setDiscount,
