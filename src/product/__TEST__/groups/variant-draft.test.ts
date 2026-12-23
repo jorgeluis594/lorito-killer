@@ -14,8 +14,11 @@ import {
   orderedRows,
   removalBlock,
   removeOption,
+  pendingDeletions,
   removeRow,
+  removeSavedRow,
   removeValue,
+  restoreRow,
   renameValue,
   rowIssues,
   rowLabel,
@@ -548,4 +551,147 @@ describe("recorrido: agregar, renombrar, reordenar y quitar valores", () => {
       expect(liveRows(draft).length).toBeGreaterThan(0);
     });
   }
+});
+
+const savedGroup = (stocks: readonly number[] = [0, 0, 0, 0]) => {
+  const [rojo, negro, t40, t41] = values("Rojo", "Negro", "40", "41");
+  const group: ProductGroup = {
+    id: id(),
+    companyId: "c",
+    name: "Adidas",
+    updatedAt: new Date(),
+    options: [
+      { id: id(), name: "Color", values: [rojo, negro] },
+      { id: id(), name: "Talla", values: [t40, t41] },
+    ],
+  };
+  const combos = [
+    [rojo, t40],
+    [rojo, t41],
+    [negro, t40],
+    [negro, t41],
+  ];
+  const variants = combos.map(
+    ([color, size], index) =>
+      ({
+        id: id(),
+        name: "x",
+        price: 189,
+        purchasePrice: 0,
+        stock: stocks[index],
+        hidden: false,
+        variantKey: variantKey([color.id, size.id]),
+        groupId: group.id,
+      }) as unknown as ProductVariant,
+  );
+  return { group, variants, draft: draftFromGroup(group, variants) };
+};
+const saveMeta = (group: ProductGroup): GroupMeta => ({
+  groupId: group.id,
+  expectedUpdatedAt: group.updatedAt.toISOString(),
+  name: "Adidas",
+  description: "",
+  categoryIds: [],
+});
+
+describe("ciclo de vida de las variantes guardadas", () => {
+  test("eliminar una variante guardada la marca y se envía entre las eliminadas sin tocar las demás", () => {
+    const { group, variants, draft } = savedGroup();
+    const next = ok(removeSavedRow(draft, variants[1].id!));
+    expect(liveRows(next)).toHaveLength(3);
+    expect(pendingDeletions(next).map((row) => row.productId)).toEqual([
+      variants[1].id,
+    ]);
+    const input = buildSaveInput(next, saveMeta(group));
+    expect(input.deletedProductIds).toEqual([variants[1].id]);
+    expect(input.variants).toHaveLength(3);
+  });
+
+  test("no se elimina una variante guardada con stock", () => {
+    const { draft, variants } = savedGroup([0, 2, 0, 0]);
+    expect(removeSavedRow(draft, variants[1].id!)).toEqual({
+      success: false,
+      error: { code: "SAVED_WITH_STOCK" },
+    });
+  });
+
+  test("la última variante viva no se elimina aunque no tenga stock", () => {
+    const { draft, variants } = savedGroup();
+    let next = draft;
+    for (const variant of variants.slice(0, 3))
+      next = ok(removeSavedRow(next, variant.id!));
+    expect(removeSavedRow(next, variants[3].id!)).toEqual({
+      success: false,
+      error: { code: "LAST_VARIANT" },
+    });
+  });
+
+  test("restaurar una variante marcada la devuelve y ocultarla en su lugar la deja oculta", () => {
+    const { group, variants, draft } = savedGroup();
+    const marked = ok(removeSavedRow(draft, variants[0].id!));
+    const restored = setRow(restoreRow(marked, variants[0].id!), variants[0].id!, {
+      hidden: true,
+    });
+    expect(liveRows(restored)).toHaveLength(4);
+    const input = buildSaveInput(restored, saveMeta(group));
+    expect(input.deletedProductIds).toEqual([]);
+    expect(input.variants.find((v) => v.productId === variants[0].id)).toMatchObject({
+      kind: "existing",
+      hidden: true,
+    });
+  });
+
+  test("ocultar y desocultar una variante guardada cambia solo su estado", () => {
+    const { group, variants, draft } = savedGroup();
+    const hidden = setRow(draft, variants[2].id!, { hidden: true });
+    const input = buildSaveInput(hidden, saveMeta(group));
+    expect(input.variants.map((v) => v.hidden)).toEqual([false, false, true, false]);
+    const shown = setRow(hidden, variants[2].id!, { hidden: false });
+    expect(buildSaveInput(shown, saveMeta(group)).variants.every((v) => !v.hidden)).toBe(true);
+  });
+
+  test("quitar un valor guardado marca sus variantes y deja de enviarse en las opciones", () => {
+    const { group, variants, draft } = savedGroup();
+    const negro = draft.options[0].values[1];
+    expect(removalBlock(draft, negro.id)).toBeNull();
+    const next = ok(removeValue(draft, negro.id));
+    expect(liveRows(next)).toHaveLength(2);
+    expect(pendingDeletions(next).map((row) => row.productId)).toEqual([
+      variants[2].id,
+      variants[3].id,
+    ]);
+    const input = buildSaveInput(next, saveMeta(group));
+    expect(input.deletedProductIds).toEqual([variants[2].id, variants[3].id]);
+    expect(input.options[0].values.map((v) => v.name)).toEqual(["Rojo"]);
+  });
+
+  test("un valor guardado con una variante con stock no se puede quitar y se dice por qué", () => {
+    const { draft } = savedGroup([0, 0, 0, 3]);
+    const negro = draft.options[0].values[1];
+    expect(removalBlock(draft, negro.id)).toBe("stock");
+    expect(removeValue(draft, negro.id)).toEqual({
+      success: false,
+      error: { code: "SAVED_WITH_STOCK" },
+    });
+  });
+
+  test("no se quita el valor guardado que dejaría al producto sin variantes", () => {
+    const { draft, variants } = savedGroup();
+    const solo = ok(removeSavedRow(ok(removeSavedRow(ok(removeSavedRow(draft, variants[0].id!)), variants[1].id!)), variants[2].id!));
+    const negro = draft.options[0].values[1];
+    expect(removalBlock(solo, negro.id)).toBe("last");
+    expect(removeValue(solo, negro.id)).toEqual({
+      success: false,
+      error: { code: "LAST_VARIANT" },
+    });
+  });
+
+  test("restaurar una variante quitada con su valor devuelve el valor", () => {
+    const { draft, variants } = savedGroup();
+    const negro = draft.options[0].values[1];
+    const next = ok(removeValue(draft, negro.id));
+    const restored = restoreRow(next, variants[2].id!);
+    expect(liveRows(restored)).toHaveLength(4);
+    expect(restored.options[0].values.every((v) => !v.marked)).toBe(true);
+  });
 });

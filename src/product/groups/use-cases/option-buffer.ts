@@ -140,6 +140,11 @@ function limitIssue(
       kind: "TOO_MANY_OPTIONS",
       maximum: failure.maximum ?? PRODUCT_GROUP_LIMITS.options,
     };
+  if (failure.code === "TOO_MANY_VALUES")
+    return {
+      kind: "TOO_MANY_VALUES",
+      maximum: failure.maximum ?? PRODUCT_GROUP_LIMITS.valuesPerOption,
+    };
   if (failure.code !== "TOO_MANY_VARIANTS") return null;
   const maximum = failure.maximum ?? PRODUCT_GROUP_LIMITS.variants;
   const projected = failure.projected ?? maximum + 1;
@@ -219,7 +224,7 @@ export function applyOptionBuffer(
   }
   const kept = new Set(typed(buffer).map((value) => value.id));
   for (const value of option.values) {
-    if (value.saved || value.marked || kept.has(value.id)) continue;
+    if (value.marked || kept.has(value.id)) continue;
     const removed = removeValue(next, value.id);
     if (!removed.success) return removed;
     next = removed.data;

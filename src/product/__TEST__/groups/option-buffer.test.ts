@@ -255,3 +255,45 @@ describe("reabrir una opción tras quitar un valor", () => {
     ).toEqual(["S", "XL"]);
   });
 });
+
+const savedOption = (count: number): EditorDraft => {
+  const draft = withOption(
+    createDraft(base),
+    "Talla",
+    Array.from({ length: count }, (_, index) => `T${index}`),
+  );
+  return { ...draft, saved: true, options: draft.options.map((o) => ({ ...o, saved: true, values: o.values.map((v) => ({ ...v, saved: true })) })), rows: draft.rows.map((r) => ({ ...r, saved: true })) };
+};
+
+test("quitar un valor guardado en el editor lo marca al pulsar Listo y sus variantes se eliminan", () => {
+  const draft = savedOption(3);
+  const option = draft.options[0];
+  const edited: OptionBuffer = {
+    ...bufferFromOption(option),
+    values: bufferFromOption(option).values.slice(0, 2),
+  };
+  expect(optionIssues(draft, edited)).toEqual([]);
+  const applied = applyOptionBuffer(draft, edited);
+  expect(applied.success).toBe(true);
+  if (!applied.success) return;
+  expect(applied.data.options[0].values.map((v) => v.marked)).toEqual([false, false, true]);
+  expect(liveRows(applied.data)).toHaveLength(2);
+  // Reabrir no devuelve el valor quitado.
+  expect(bufferFromOption(applied.data.options[0]).values).toHaveLength(2);
+});
+
+test("con 30 valores, tras quitar uno, agregar el último pasa y uno más da un aviso en lugar de no hacer nada", () => {
+  const draft = savedOption(30);
+  const option = draft.options[0];
+  const original = bufferFromOption(option);
+  const removed = applyOptionBuffer(draft, { ...original, values: original.values.slice(0, -1) });
+  if (!removed.success) throw new Error(removed.error.code);
+  const reopened = bufferFromOption(removed.data.options[0]);
+  const again: OptionBuffer = { ...reopened, values: [...reopened.values, { id: id(), text: "Nuevo" }] };
+  expect(optionIssues(removed.data, again)).toEqual([]);
+  expect(applyOptionBuffer(removed.data, again).success).toBe(true);
+  const over: OptionBuffer = { ...again, values: [...again.values, { id: id(), text: "Otro" }] };
+  expect(optionIssues(removed.data, over)).toEqual([
+    { kind: "TOO_MANY_VALUES", maximum: 30 },
+  ]);
+});
