@@ -399,7 +399,7 @@ describe("guardar un producto con variantes", () => {
       where: { id: first.productId },
       data: { stock: { decrement: 1 } },
     });
-    await saved(edit() as ReturnType<typeof input>);
+    await saved(edit() as unknown as ReturnType<typeof input>);
     expect(
       Number(
         (await db().product.findUnique({ where: { id: first.productId } }))
