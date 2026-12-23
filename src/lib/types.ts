@@ -26,12 +26,22 @@ export type ErrorResponse = {
     | "ModifierChanged"
     | "ModifierUnavailable"
     | "DuplicateModifierName"
-    | "PriceChanged";
+    | "PriceChanged"
+    | "ProductGroupChanged"
+    | "ProductGroupExists"
+    | "ProductGroupInvalid"
+    | "ProductGrouped";
   lineIndex?: number;
   modifierIds?: string[];
   repriced?: RepricedLineInfo[];
   total?: number;
   previousTotal?: number;
+  /** Filas de variantes que el guardado de un grupo marca como inválidas. */
+  rows?: {
+    productId: string;
+    field: "price" | "sku" | "product" | "delete" | "hidden";
+    message: string;
+  }[];
 };
 
 /** Línea que `PriceChanged` devuelve con el precio y las copias vigentes. */

@@ -67,6 +67,8 @@ const singleProductToPrisma = (
     stockConfig,
     companyId,
     kitchenId,
+    groupId,
+    variantKey,
     ...data
   } = product;
 
@@ -166,6 +168,8 @@ const packageProductToPrisma = (
     photos,
     companyId,
     kitchenId,
+    groupId,
+    variantKey,
     ...data
   } = product;
   let sku: string | null;
@@ -193,7 +197,16 @@ const packageProductToPrisma = (
 const serviceProductToPrisma = (
   product: ProductService,
 ): Prisma.ProductCreateInput => {
-  const { type, photos, categories, companyId, kitchenId, ...data } = product;
+  const {
+    type,
+    photos,
+    categories,
+    companyId,
+    kitchenId,
+    groupId,
+    variantKey,
+    ...data
+  } = product;
 
   return {
     ...data,
@@ -216,7 +229,16 @@ const serviceProductToPrisma = (
 const dishProductToPrisma = (
   product: DishProduct,
 ): Prisma.ProductCreateInput => {
-  const { type, photos, categories, companyId, kitchenId, ...data } = product;
+  const {
+    type,
+    photos,
+    categories,
+    companyId,
+    kitchenId,
+    groupId,
+    variantKey,
+    ...data
+  } = product;
   return {
     ...data,
     company: { connect: { id: companyId } },
@@ -234,7 +256,7 @@ const dishProductToPrisma = (
 
 class KitchenConfigurationRequiredError extends Error {}
 
-const assertActiveKitchen = async (
+export const assertActiveKitchen = async (
   db: ReturnType<typeof prisma> | Prisma.TransactionClient,
   companyId: string,
   kitchenId?: string | null,
@@ -765,9 +787,15 @@ export const updateProductWithin = async (
   const product = rest as Product;
   const current = await db.product.findFirst({
     where: { id: product.id, companyId: product.companyId },
-    select: { hidden: true, kitchenId: true },
+    select: { hidden: true, kitchenId: true, groupId: true },
   });
   if (!current) return { success: false, message: "Producto no encontrado" };
+  if (current.groupId)
+    return {
+      success: false,
+      type: "ProductGrouped",
+      message: "El producto es una variante: edítalo desde su grupo",
+    };
   state.reactivating = current.hidden && !product.hidden;
   if (!product.hidden)
     await assertActiveKitchen(
@@ -828,7 +856,7 @@ export const update = async (input: Product): Promise<response<Product>> => {
   }
 };
 
-const prismaToProduct = async (
+export const prismaToProduct = async (
   prismaProduct: PrismaProduct & { categories: PrismaCategory[] },
   db: Prisma.TransactionClient = prisma(),
 ): Promise<Product> => {

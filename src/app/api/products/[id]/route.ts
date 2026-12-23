@@ -19,6 +19,16 @@ const isModifierIdList = (value: unknown): value is string[] =>
   value.length <= MODIFIER_IDS_MAX &&
   value.every((id) => typeof id === "string" && id.length > 0);
 
+const groupedResponse = () =>
+  NextResponse.json(
+    {
+      success: false,
+      type: "ProductGrouped",
+      message: "El producto es una variante: edítalo desde su grupo",
+    },
+    { status: 409 },
+  );
+
 export const PUT = protectedRoute(
   { resource: "products", action: "update" },
   async (req, user) => {
@@ -46,6 +56,7 @@ export const PUT = protectedRoute(
         { status: 404 },
       );
     }
+    if (findProductResponse.data.groupId) return groupedResponse();
     const changesKitchen =
       productData.kitchenId !== undefined &&
       productData.kitchenId !== findProductResponse.data.kitchenId;
@@ -85,7 +96,11 @@ export const PUT = protectedRoute(
     const updateResponse = await UpdateProduct(productData);
     revalidatePath("/products/" + id);
     return NextResponse.json(updateResponse, {
-      status: updateResponse.success ? 200 : 400,
+      status: updateResponse.success
+        ? 200
+        : updateResponse.type === "ProductGrouped"
+          ? 409
+          : 400,
     });
   },
 );
@@ -103,6 +118,7 @@ export const DELETE = protectedRoute(
         { status: 404 },
       );
     }
+    if (findProductResponse.data.groupId) return groupedResponse();
 
     revalidatePath("/api/products");
 

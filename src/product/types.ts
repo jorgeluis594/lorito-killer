@@ -23,6 +23,9 @@ type ProductBase = {
   updatedAt?: Date;
   createdAt?: Date;
   hidden: boolean;
+  /** Solo de lectura: únicamente el repositorio de grupos los escribe. */
+  groupId?: string | null;
+  variantKey?: string | null;
   /**
    * Asignaciones del ERP en el orden de la ficha. Ausente = no se tocan; una
    * lista (aunque vacía) reemplaza las del ERP y conserva las gestionadas.
