@@ -62,7 +62,7 @@ const newVariant = (
   ...extra,
 });
 
-const six = () =>
+const six = (): SaveProductGroupInput["variants"] =>
   [ids.rojo, ids.negro].flatMap((c) =>
     [ids.v40, ids.v41, ids.v42].map((t) => newVariant(c, t)),
   );
@@ -75,11 +75,11 @@ const emptyState: ProductGroupState = {
 
 const stateProduct = (over: Partial<ProductGroupState["products"][number]>) => ({
   id: randomUUID(),
-  groupId: null,
-  groupName: null,
-  variantKey: null,
-  productType: "SINGLE_PRODUCT" as const,
-  unitType: "UNIT" as const,
+  groupId: null as string | null,
+  groupName: null as string | null,
+  variantKey: null as string | null,
+  productType: "SINGLE_PRODUCT" as ProductGroupState["products"][number]["productType"],
+  unitType: "UNIT" as ProductGroupState["products"][number]["unitType"],
   name: "Producto",
   stock: 0,
   hasSales: false,

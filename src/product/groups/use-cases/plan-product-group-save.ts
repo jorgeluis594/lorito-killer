@@ -1,4 +1,4 @@
-import type { response } from "@/lib/types";
+import type { ErrorResponse, response } from "@/lib/types";
 import type { SaveProductGroupInput } from "@/product/groups/schema";
 import type {
   ProductGroup,
@@ -48,7 +48,7 @@ export type ProductGroupPlan = Readonly<{
   deletes: readonly string[];
 }>;
 
-type Row = NonNullable<response["rows"]>[number];
+type Row = NonNullable<ErrorResponse["rows"]>[number];
 
 const normalize = (text: string) => text.trim().toLowerCase();
 
