@@ -188,12 +188,10 @@ describe("borrador de variantes", () => {
     const removed = orderedRows(draft)[2];
     draft = ok(removeRow(draft, removed.ref));
     const list = uncreatedCombinations(draft);
-    expect(list.items.map((i) => i.label)).toEqual(["Rojo / 42"]);
-    draft = ok(addCombination(draft, list.items[0].combination));
+    expect(list.map((i) => i.label)).toEqual(["Rojo / 42"]);
+    draft = ok(addCombination(draft, list[0].combination));
     expect(liveRows(draft)).toHaveLength(6);
-    expect(addCombination(draft, list.items[0].combination).success).toBe(
-      false,
-    );
+    expect(addCombination(draft, list[0].combination).success).toBe(false);
   });
 
   test("con 30 × 30 × 30 valores el contador usa aritmética y la lista sin crear se pagina", () => {
@@ -209,7 +207,7 @@ describe("borrador de variantes", () => {
       name: "b1",
     });
     expect(limit.success).toBe(true);
-    expect(uncreatedCombinations(draft, { limit: 5 }).items).toHaveLength(0);
+    expect(uncreatedCombinations(draft)).toHaveLength(0);
   });
 
   test("vincular un producto existente trae su precio, stock y código a la fila", () => {

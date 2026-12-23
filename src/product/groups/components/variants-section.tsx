@@ -463,7 +463,7 @@ export default function VariantsSection({
               </Button>
               {showUncreated && (
                 <ul className="grid gap-1">
-                  {uncreatedCombinations(draft).items.map((item) => (
+                  {uncreatedCombinations(draft).map((item) => (
                     <li
                       key={item.label}
                       className="flex items-center justify-between gap-2 rounded-control border px-3 py-1"
@@ -500,8 +500,3 @@ export default function VariantsSection({
     </section>
   );
 }
-
-export const variantsDirty = (
-  draft: EditorDraft | null,
-  initial: EditorDraft | null,
-) => draft !== initial;

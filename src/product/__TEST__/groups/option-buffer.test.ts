@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   createDraft,
+  liveRows,
   orderedRows,
   rowLabel,
   type EditorDraft,
@@ -181,4 +182,22 @@ test("a buffer is changed only when it differs from the draft", () => {
   expect(
     bufferChanged(draft, { ...newOptionBuffer(id()), name: "Color" }),
   ).toBe(true);
+});
+
+test("quitar un valor aplicado y sin guardar lo saca de la opción y de las variantes", () => {
+  const draft = withOption(createDraft(base), "Color", ["Rojo", "Negro"]);
+  const option = draft.options[0];
+  const edited: OptionBuffer = {
+    ...bufferFromOption(option),
+    values: bufferFromOption(option).values.filter(
+      (value) => value.text !== "Negro",
+    ),
+  };
+  expect(optionIssues(draft, edited)).toEqual([]);
+  const applied = applyOptionBuffer(draft, edited);
+  expect(applied.success).toBe(true);
+  if (!applied.success) return;
+  expect(
+    liveRows(applied.data).map((row) => rowLabel(applied.data, row)),
+  ).toEqual(["Rojo"]);
 });

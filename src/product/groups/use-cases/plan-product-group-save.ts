@@ -3,6 +3,7 @@ import type { SaveProductGroupInput } from "@/product/groups/schema";
 import type { ProductGroup, ProductGroupOption } from "@/product/groups/types";
 import {
   variantDeletionBlock,
+  normalizeOptionText as normalize,
   variantFullName,
   variantKey,
   variantValues,
@@ -50,8 +51,6 @@ export type ProductGroupPlan = Readonly<{
 }>;
 
 type Row = NonNullable<ErrorResponse["rows"]>[number];
-
-const normalize = (text: string) => text.trim().toLowerCase();
 
 const invalid = (message: string, rows?: Row[]): response<never> => ({
   success: false,

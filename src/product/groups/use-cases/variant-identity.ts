@@ -63,3 +63,7 @@ export const variantDeletionBlock = (product: {
   if (product.packageNames.length > 0) return "package";
   return null;
 };
+
+/** Texto de una opción o valor sin distinguir mayúsculas ni espacios de los bordes. */
+export const normalizeOptionText = (value: string) =>
+  value.trim().toLowerCase();

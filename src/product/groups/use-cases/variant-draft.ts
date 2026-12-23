@@ -9,10 +9,8 @@ import {
   type SaveProductGroupInput,
 } from "@/product/groups/schema";
 import type { ProductGroup, ProductVariant } from "@/product/groups/types";
-import { variantFullName } from "@/product/groups/use-cases/variant-identity";
-
-export const normalizeOptionText = (value: string) =>
-  value.trim().toLowerCase();
+import { variantValues } from "@/product/groups/use-cases/variant-identity";
+import { SkuSchema } from "@/product/groups/schema";
 
 export type EditorBase = Readonly<{
   sku: string | null;
@@ -84,7 +82,6 @@ export type EditFailureReason =
   | "NOT_LINKABLE";
 export type EditFailure = Readonly<{
   code: EditFailureReason;
-  message: string;
   projected?: number;
   maximum?: number;
 }>;
@@ -101,27 +98,23 @@ export type RowPatch = Partial<
     hidden: boolean;
   }>
 >;
-export type Uncreated = Readonly<{
-  items: readonly Readonly<{
-    combination: Readonly<Record<string, string>>;
-    label: string;
-  }>[];
-  hasMore: boolean;
-}>;
+export type Uncreated = readonly Readonly<{
+  combination: Readonly<Record<string, string>>;
+  label: string;
+}>[];
 
 const {
   options: maxOptions,
   valuesPerOption: maxValues,
   variants: maxVariants,
 } = PRODUCT_GROUP_LIMITS;
-const uncreatedPageSize = 50;
 
 const fail = (
   code: EditFailureReason,
   extra: Partial<EditFailure> = {},
 ): Edit => ({
   success: false,
-  error: { code, message: code, ...extra },
+  error: { code, ...extra },
 });
 const done = (draft: EditorDraft): Edit => ({ success: true, data: draft });
 
@@ -179,17 +172,16 @@ export function draftFromGroup(
       })),
     })),
     rows: variants.map((variant) => {
-      const ids = variant.variantKey.split("|");
+      const values = variantValues(group.options, variant.variantKey) ?? [];
       return {
         ref: variant.id!,
         productId: variant.id!,
         kind: "existing" as const,
         saved: true,
         combination: Object.fromEntries(
-          group.options.flatMap((option) => {
-            const value = option.values.find((v) => ids.includes(v.id));
-            return value ? [[option.id, value.id]] : [];
-          }),
+          group.options.flatMap((option, index) =>
+            values[index] ? [[option.id, values[index].id]] : [],
+          ),
         ),
         ...original(variant),
         stock: variant.stock,
@@ -200,10 +192,6 @@ export function draftFromGroup(
     nextRef: 1,
   };
 }
-
-/** Vuelve a un producto sin opciones, con lo que tenía la ficha antes de la primera. */
-export const clearOptions = (draft: EditorDraft): EditorDraft =>
-  createDraft(draft.base, draft.current);
 
 // Estado derivado
 
@@ -567,14 +555,10 @@ export function uncreatedCount(draft: EditorDraft): number {
   );
 }
 
-/** Las combinaciones sin crear en orden guardado, producidas de a una y por páginas. */
-export function uncreatedCombinations(
-  draft: EditorDraft,
-  page: Readonly<{ offset?: number; limit?: number }> = {},
-): Uncreated {
-  const { offset = 0, limit = uncreatedPageSize } = page;
+/** Todas las combinaciones sin crear, en orden guardado. */
+export function uncreatedCombinations(draft: EditorDraft): Uncreated {
   const options = liveOptions(draft);
-  if (options.length === 0) return { items: [], hasMore: false };
+  if (options.length === 0) return [];
   const taken = new Set(
     liveRows(draft).map((row) => keyOf(draft, row.combination)),
   );
@@ -583,23 +567,18 @@ export function uncreatedCombinations(
       .filter((option) => option.marked)
       .map((option) => [option.id, keptValueId(option) ?? ""]),
   );
-  const items: { combination: Record<string, string>; label: string }[] = [];
-  let skipped = 0;
-  for (const combination of combinations(
-    options.map(
-      (option) => [option.id, liveValues(option).map((v) => v.id)] as const,
+  return [
+    ...combinations(
+      options.map(
+        (option) => [option.id, liveValues(option).map((v) => v.id)] as const,
+      ),
     ),
-  )) {
-    if (taken.has(keyOf(draft, combination))) continue;
-    if (skipped < offset) {
-      skipped++;
-      continue;
-    }
-    if (items.length === limit) return { items, hasMore: true };
-    const full = { ...fixed, ...combination };
-    items.push({ combination: full, label: combinationLabel(options, full) });
-  }
-  return { items, hasMore: false };
+  ]
+    .filter((combination) => !taken.has(keyOf(draft, combination)))
+    .map((combination) => {
+      const full = { ...fixed, ...combination };
+      return { combination: full, label: combinationLabel(options, full) };
+    });
 }
 
 export function addCombination(
@@ -657,18 +636,6 @@ export const renameValue = (
       value.id === valueId ? { ...value, name } : value,
     ),
   })),
-});
-export const moveOption = (
-  draft: EditorDraft,
-  optionId: string,
-  to: number,
-): EditorDraft => ({
-  ...draft,
-  options: moved(
-    draft.options,
-    draft.options.findIndex((option) => option.id === optionId),
-    to,
-  ),
 });
 export const moveValue = (
   draft: EditorDraft,
@@ -789,9 +756,6 @@ export function removeRow(draft: EditorDraft, ref: string): Edit {
     ),
   );
 }
-export const undoRemoveRow = (draft: EditorDraft, ref: string): EditorDraft =>
-  mapRows(draft, (row) => ({ ...row, marked: false }), new Set([ref]));
-
 const markValue = (
   draft: EditorDraft,
   valueId: string,
@@ -818,11 +782,6 @@ export function removeValue(draft: EditorDraft, valueId: string): Edit {
     return fail("VALUE_FOR_EXISTING_VARIANTS");
   return done(markValue(draft, valueId, true));
 }
-export const undoRemoveValue = (
-  draft: EditorDraft,
-  valueId: string,
-): EditorDraft => markValue(draft, valueId, false);
-
 /** Solo una opción sin guardar: quitar una guardada queda fuera de esta versión. */
 export function removeOption(draft: EditorDraft, optionId: string): Edit {
   const option = draft.options.find((candidate) => candidate.id === optionId);
@@ -890,31 +849,13 @@ export function buildSaveInput(
   };
 }
 
-/** Nombre completo de la fila con el nombre actual de la ficha. */
-export const rowFullName = (
-  draft: EditorDraft,
-  row: EditorRow,
-  groupName: string,
-): string =>
-  variantFullName(
-    groupName,
-    draft.options.flatMap((option) => {
-      const value = option.values.find(
-        (v) => v.id === row.combination[option.id],
-      );
-      return value ? [value] : [];
-    }),
-  );
-
-const SKU_FORMAT = /^[a-zA-Z0-9_]+$/;
-
 /** Problemas que el servidor también rechazaría, por producto, para marcar la fila antes de enviar. */
 export function rowIssues(draft: EditorDraft): Record<string, string> {
   const issues: Record<string, string> = {};
   for (const row of liveRows(draft)) {
     if (!(row.price > 0))
       issues[row.productId] = "Escribe un precio mayor que cero";
-    else if (row.sku?.trim() && !SKU_FORMAT.test(row.sku.trim()))
+    else if (row.sku?.trim() && !SkuSchema.safeParse(row.sku.trim()).success)
       issues[row.productId] =
         "El código solo puede contener letras, números y guion bajo";
   }

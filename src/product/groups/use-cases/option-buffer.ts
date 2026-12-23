@@ -1,10 +1,11 @@
 import { PRODUCT_GROUP_LIMITS } from "@/product/groups/schema";
+import { normalizeOptionText } from "@/product/groups/use-cases/variant-identity";
 import {
   addOption,
   addValue,
   moveValue,
-  normalizeOptionText,
   renameOption,
+  removeValue,
   renameValue,
   setValueForExistingVariants,
   variantCounter,
@@ -199,6 +200,28 @@ export function applyOptionBuffer(
     if (!added.success) return added;
     next = added.data;
   }
+  // Un valor aplicado y sin guardar que ya no está en el buffer se quita.
+  if (
+    draft.saved &&
+    !option.saved &&
+    buffer.valueForExistingVariants &&
+    buffer.valueForExistingVariants !== option.valueForExistingVariants
+  ) {
+    const swapped = setValueForExistingVariants(
+      next,
+      buffer.optionId,
+      buffer.valueForExistingVariants,
+    );
+    if (!swapped.success) return swapped;
+    next = swapped.data;
+  }
+  const kept = new Set(typed(buffer).map((value) => value.id));
+  for (const value of option.values) {
+    if (value.saved || value.marked || kept.has(value.id)) continue;
+    const removed = removeValue(next, value.id);
+    if (!removed.success) return removed;
+    next = removed.data;
+  }
   const order = [
     ...buffer.values
       .filter((value) => saved.has(value.id) || trimmed(value.text) !== "")
@@ -207,18 +230,6 @@ export function applyOptionBuffer(
   order.forEach((id, index) => {
     next = moveValue(next, buffer.optionId, id, index);
   });
-  if (
-    draft.saved &&
-    !option.saved &&
-    buffer.valueForExistingVariants &&
-    buffer.valueForExistingVariants !== option.valueForExistingVariants
-  ) {
-    return setValueForExistingVariants(
-      next,
-      buffer.optionId,
-      buffer.valueForExistingVariants,
-    );
-  }
   return { success: true, data: next };
 }
 
