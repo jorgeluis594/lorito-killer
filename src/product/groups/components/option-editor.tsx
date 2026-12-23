@@ -74,9 +74,7 @@ export default function OptionEditor({
     focusId.current = null;
   });
 
-  const values = buffer.values.length
-    ? buffer.values
-    : [{ id: newValueId(), text: "" }];
+  const values = buffer.values;
   const typed = values.filter((value) => value.text.trim() !== "");
   const setValues = (next: typeof values) =>
     onChange({ ...buffer, values: next });

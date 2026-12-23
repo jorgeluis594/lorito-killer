@@ -71,12 +71,16 @@ function VariantRow({
   const label = rowLabel(draft, row);
   const patch = (value: Parameters<typeof setRow>[2]) =>
     onChange(setRow(draft, row.ref, value));
-  const removed = removeRow(draft, row.ref);
+  // El producto que se convierte no se quita: perdería su lugar en el grupo.
+  const removed =
+    draft.current?.productId === row.productId
+      ? null
+      : removeRow(draft, row.ref);
   return (
     <li
       className={`grid gap-3 rounded-container border p-3 sm:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)_auto] sm:items-start sm:gap-2 ${error ? "border-destructive" : ""}`}
     >
-      <div className="flex min-w-0 items-center gap-2 sm:min-h-[var(--field-height)]">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 sm:min-h-[var(--field-height)]">
         <span className="break-words font-bold">{label}</span>
         {!row.saved && row.kind === "new" && draft.saved && (
           <Badge variant="secondary">Nueva</Badge>
@@ -87,26 +91,28 @@ function VariantRow({
             <Badge variant="secondary">Este producto</Badge>
           )}
       </div>
-      <div className="grid gap-1">
-        <Label className="sm:sr-only">Precio de venta</Label>
+      <Label className="grid gap-1">
+        <span className="font-normal sm:sr-only">
+          Precio de venta<span className="sr-only"> de {label}</span>
+        </span>
         <MoneyInput
-          aria-label={`Precio de venta de ${label}`}
           placeholder="S/ 0.00"
           value={money(row.price)}
           onChange={(event) => patch({ price: Number(event.target.value) })}
         />
-      </div>
-      <div className="grid gap-1">
-        <Label className="sm:sr-only">Precio de compra</Label>
+      </Label>
+      <Label className="grid gap-1">
+        <span className="font-normal sm:sr-only">
+          Precio de compra<span className="sr-only"> de {label}</span>
+        </span>
         <MoneyInput
-          aria-label={`Precio de compra de ${label}`}
           placeholder="S/ 0.00"
           value={money(row.purchasePrice)}
           onChange={(event) =>
             patch({ purchasePrice: Number(event.target.value) || null })
           }
         />
-      </div>
+      </Label>
       <div className="grid gap-1">
         <Label className="sm:sr-only">Cantidad</Label>
         {row.kind === "new" ? (
@@ -143,7 +149,7 @@ function VariantRow({
         />
       </div>
       <div className="flex sm:justify-end">
-        {removed.success && (
+        {removed?.success && (
           <Button
             type="button"
             variant="ghost"
@@ -191,7 +197,11 @@ export default function VariantsSection({
     );
   const issues = buffer ? optionIssues(working, buffer) : [];
 
-  const startOption = () => setBuffer(newOptionBuffer(crypto.randomUUID()));
+  const startOption = () =>
+    setBuffer({
+      ...newOptionBuffer(crypto.randomUUID()),
+      values: [{ id: crypto.randomUUID(), text: "" }],
+    });
 
   const finish = () => {
     if (!buffer) return;
@@ -365,8 +375,8 @@ export default function VariantsSection({
       {draft && live.length > 0 && (
         <div className="grid gap-3">
           <div className="grid gap-2 rounded-container bg-muted/50 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-            <div className="grid gap-1">
-              <Label>Precio de venta</Label>
+            <Label className="grid gap-1">
+              Precio de venta
               <MoneyInput
                 placeholder="S/ 0.00"
                 value={money(bulk.price)}
@@ -374,9 +384,9 @@ export default function VariantsSection({
                   setBulk({ ...bulk, price: Number(event.target.value) })
                 }
               />
-            </div>
-            <div className="grid gap-1">
-              <Label>Precio de compra</Label>
+            </Label>
+            <Label className="grid gap-1">
+              Precio de compra
               <MoneyInput
                 placeholder="S/ 0.00"
                 value={money(bulk.purchasePrice)}
@@ -387,7 +397,7 @@ export default function VariantsSection({
                   })
                 }
               />
-            </div>
+            </Label>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
