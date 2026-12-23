@@ -299,8 +299,9 @@ describe("guardar un producto con variantes", () => {
     const rojo40 = rows.find((r) => r.sku === "F50R40")!;
     expect(Number(rojo40.stock)).toBe(3);
     expect(rojo40.variantKey).toBe(variantKey([rojo, t40]));
-    expect(rows.filter((r) => r !== rojo40).every((r) => Number(r.stock) === 0))
-      .toBe(true);
+    expect(
+      rows.filter((r) => r !== rojo40).every((r) => Number(r.stock) === 0),
+    ).toBe(true);
     for (const row of rows) {
       expect(row.categories.map((c) => c.id)).toEqual([category.id]);
       expect(row.photos).toHaveLength(1);
@@ -349,7 +350,13 @@ describe("guardar un producto con variantes", () => {
     const data = input({
       options: [
         { ...color, values: [{ id: rojo, name: "Rojo" }] },
-        { ...talla, values: [{ id: t40, name: "40" }, { id: t41, name: "41" }] },
+        {
+          ...talla,
+          values: [
+            { id: t40, name: "40" },
+            { id: t41, name: "41" },
+          ],
+        },
       ],
       variants: [
         {
@@ -373,7 +380,9 @@ describe("guardar un producto con variantes", () => {
     });
     expect(Number(row?.stock)).toBe(4);
     expect(Number(row?.price)).toBe(189);
-    expect(await db().orderItem.count({ where: { productId: original } })).toBe(1);
+    expect(await db().orderItem.count({ where: { productId: original } })).toBe(
+      1,
+    );
   });
 
   test("una venta durante el guardado conserva su descuento de stock", async () => {
@@ -519,7 +528,12 @@ describe("guardar un producto con variantes", () => {
         },
       });
       await db().productGroup.create({
-        data: { id: foreignGroup, companyId: other, name: "Grupo ajeno", options: [] },
+        data: {
+          id: foreignGroup,
+          companyId: other,
+          name: "Grupo ajeno",
+          options: [],
+        },
       });
       const o = [
         { ...color, values: [{ id: rojo, name: "Rojo" }] },
@@ -541,14 +555,20 @@ describe("guardar un producto con variantes", () => {
           ],
         }),
       );
-      expect(link).toMatchObject({ success: false, type: "ProductGroupInvalid" });
+      expect(link).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
       const clash = await saveProductGroupAction(
         input({
           options: o,
           variants: [variant(rojo, t40, { productId: foreign })],
         }),
       );
-      expect(clash).toMatchObject({ success: false, type: "ProductGroupInvalid" });
+      expect(clash).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
       expect(
         (await db().product.findUnique({ where: { id: foreign } }))?.groupId,
       ).toBeNull();
@@ -636,7 +656,9 @@ describe("guardar un producto con variantes", () => {
     const res = await saveProductGroupAction(data);
     expect(res.success).toBe(true);
     expect(Date.now() - started).toBeLessThan(20_000);
-    expect(await db().productModifier.count({ where: { modifierId: modifier.id } })).toBe(100);
+    expect(
+      await db().productModifier.count({ where: { modifierId: modifier.id } }),
+    ).toBe(100);
   }, 40_000);
 
   test("el repositorio guarda con el mismo resultado que la acción", async () => {

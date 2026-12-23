@@ -23,8 +23,10 @@ class GroupSaveRejected extends Error {
   }
 }
 
-const reject = (message: string, type: "ProductGroupInvalid" = "ProductGroupInvalid") =>
-  new GroupSaveRejected({ success: false, type, message });
+const reject = (
+  message: string,
+  type: "ProductGroupInvalid" = "ProductGroupInvalid",
+) => new GroupSaveRejected({ success: false, type, message });
 
 const saveTimeout = () => {
   const value = Number(process.env.PRODUCT_GROUP_SAVE_TIMEOUT_MS);
@@ -39,9 +41,13 @@ const photoData = ({ name, size, key, type, url }: Photo) => ({
   url,
 });
 
-const readGroup = (
-  row: { id: string; companyId: string; name: string; options: unknown; updatedAt: Date },
-): ProductGroup | null => {
+const readGroup = (row: {
+  id: string;
+  companyId: string;
+  name: string;
+  options: unknown;
+  updatedAt: Date;
+}): ProductGroup | null => {
   const options = ProductGroupOptionsSchema.safeParse(row.options);
   if (!options.success) {
     log.error("product_group_options_invalid", {
@@ -85,10 +91,7 @@ export const findProductGroup = async (
       success: true,
       data: {
         group,
-        variants: sortVariants(
-          group.options,
-          variants as ProductVariant[],
-        ),
+        variants: sortVariants(group.options, variants as ProductVariant[]),
       },
     };
   } catch (error) {
@@ -151,11 +154,18 @@ const readState = async (
     }),
     tx.packageItem.findMany({
       where: { childProductId: { in: ids } },
-      select: { childProductId: true, parentProduct: { select: { name: true } } },
+      select: {
+        childProductId: true,
+        parentProduct: { select: { name: true } },
+      },
     }),
     tx.product.findMany({
       where: {
-        id: { in: input.variants.filter((v) => v.kind === "new").map((v) => v.productId) },
+        id: {
+          in: input.variants
+            .filter((v) => v.kind === "new")
+            .map((v) => v.productId),
+        },
         NOT: { companyId },
       },
       select: { id: true },
@@ -310,7 +320,11 @@ export const saveProductGroup = async (
         stage = "write_products";
         if (plan.deletes.length > 0)
           await tx.product.deleteMany({
-            where: { id: { in: [...plan.deletes] }, companyId, groupId: input.groupId },
+            where: {
+              id: { in: [...plan.deletes] },
+              companyId,
+              groupId: input.groupId,
+            },
           });
 
         const common = {
@@ -412,8 +426,12 @@ export const saveProductGroup = async (
             groupId: groupRow.id,
             updatedAt: groupRow.updatedAt,
             created: plan.creates.length,
-            updated: plan.updates.filter((variant) => previous.has(variant.productId)).length,
-            linked: plan.updates.filter((variant) => !previous.has(variant.productId)).length,
+            updated: plan.updates.filter((variant) =>
+              previous.has(variant.productId),
+            ).length,
+            linked: plan.updates.filter(
+              (variant) => !previous.has(variant.productId),
+            ).length,
             deleted: plan.deletes.length,
           },
         };

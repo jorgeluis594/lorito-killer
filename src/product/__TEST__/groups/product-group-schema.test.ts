@@ -83,11 +83,12 @@ describe("esquema de grupo de productos", () => {
 
   test("rechaza opciones guardadas con una forma desconocida", () => {
     expect(ProductGroupOptionsSchema.safeParse([option(1)]).success).toBe(true);
-    expect(ProductGroupOptionsSchema.safeParse({ Color: ["Rojo"] }).success).toBe(
-      false,
-    );
     expect(
-      ProductGroupOptionsSchema.safeParse([{ id: "o1", name: "Color" }]).success,
+      ProductGroupOptionsSchema.safeParse({ Color: ["Rojo"] }).success,
+    ).toBe(false);
+    expect(
+      ProductGroupOptionsSchema.safeParse([{ id: "o1", name: "Color" }])
+        .success,
     ).toBe(false);
     expect(ProductGroupOptionsSchema.safeParse([]).success).toBe(false);
     expect(

@@ -11,7 +11,8 @@ import {
 import type { ProductGroup, ProductVariant } from "@/product/groups/types";
 import { variantFullName } from "@/product/groups/use-cases/variant-identity";
 
-export const normalizeOptionText = (value: string) => value.trim().toLowerCase();
+export const normalizeOptionText = (value: string) =>
+  value.trim().toLowerCase();
 
 export type EditorBase = Readonly<{
   sku: string | null;
@@ -115,7 +116,10 @@ const {
 } = PRODUCT_GROUP_LIMITS;
 const uncreatedPageSize = 50;
 
-const fail = (code: EditFailureReason, extra: Partial<EditFailure> = {}): Edit => ({
+const fail = (
+  code: EditFailureReason,
+  extra: Partial<EditFailure> = {},
+): Edit => ({
   success: false,
   error: { code, message: code, ...extra },
 });
@@ -218,7 +222,10 @@ function keptValueId(option: EditorOption): string | null {
   );
 }
 
-export function removalOf(draft: EditorDraft, row: EditorRow): RowRemoval | null {
+export function removalOf(
+  draft: EditorDraft,
+  row: EditorRow,
+): RowRemoval | null {
   if (
     draft.options.some((option) =>
       option.values.some(
@@ -241,7 +248,9 @@ export function orderedRows(draft: EditorDraft): readonly EditorRow[] {
   const position = (row: EditorRow) => [
     draft.saved && !row.saved ? 1 : 0,
     ...draft.options.map((option) =>
-      option.values.findIndex((value) => value.id === row.combination[option.id]),
+      option.values.findIndex(
+        (value) => value.id === row.combination[option.id],
+      ),
     ),
   ];
   return [...draft.rows].sort((a, b) => {
@@ -283,7 +292,8 @@ function sourceFor(
     ).length;
   const best = Math.max(0, ...rows.map(shared));
   const candidates = rows.filter((row) => shared(row) === best);
-  const picked = candidates.find((row) => !row.hidden) ?? candidates[0] ?? rows[0];
+  const picked =
+    candidates.find((row) => !row.hidden) ?? candidates[0] ?? rows[0];
   return picked ?? draft.base;
 }
 
@@ -314,10 +324,14 @@ function* combinations(
   const counters = lists.map(() => 0);
   while (true) {
     yield Object.fromEntries(
-      lists.map(([optionId, values], index) => [optionId, values[counters[index]]]),
+      lists.map(([optionId, values], index) => [
+        optionId,
+        values[counters[index]],
+      ]),
     );
     let at = lists.length - 1;
-    while (at >= 0 && ++counters[at] === lists[at][1].length) counters[at--] = 0;
+    while (at >= 0 && ++counters[at] === lists[at][1].length)
+      counters[at--] = 0;
     if (at < 0) return;
   }
 }
@@ -327,7 +341,12 @@ const withRows = (
   rows: readonly EditorRow[],
   added: number,
   extra: Partial<EditorDraft> = {},
-): EditorDraft => ({ ...draft, rows, nextRef: draft.nextRef + added, ...extra });
+): EditorDraft => ({
+  ...draft,
+  rows,
+  nextRef: draft.nextRef + added,
+  ...extra,
+});
 
 /** Ids de opción y de valor comparten un espacio: un id no es opción y valor a la vez. */
 const idsOf = (draft: EditorDraft) =>
@@ -350,7 +369,10 @@ export function addOption(
   if (input.values.length === 0) return fail("OPTION_WITHOUT_VALUES");
   const taken = idsOf(draft);
   const inputIds = [input.id, ...input.values.map((value) => value.id)];
-  if (new Set(inputIds).size !== inputIds.length || inputIds.some((id) => taken.has(id)))
+  if (
+    new Set(inputIds).size !== inputIds.length ||
+    inputIds.some((id) => taken.has(id))
+  )
     return fail("DUPLICATE_ID");
   if (draft.options.length >= maxOptions)
     return fail("TOO_MANY_OPTIONS", { maximum: maxOptions });
@@ -374,7 +396,9 @@ export function addOption(
   };
   const live = liveRows(draft);
   const generating = draft.rows.length === 0 && !draft.saved;
-  const projected = generating ? input.values.length : live.length * input.values.length;
+  const projected = generating
+    ? input.values.length
+    : live.length * input.values.length;
   if (projected > maxVariants)
     return fail("TOO_MANY_VARIANTS", { projected, maximum: maxVariants });
   const options = [...draft.options, option];
@@ -382,7 +406,11 @@ export function addOption(
   if (generating) {
     // La primera combinación conserva lo escrito antes; las demás copian solo los precios.
     const rows = input.values.map((value, index): EditorRow => {
-      const row = newRow(draft.nextRef + index, { [option.id]: value.id }, draft.base);
+      const row = newRow(
+        draft.nextRef + index,
+        { [option.id]: value.id },
+        draft.base,
+      );
       if (index > 0) return row;
       return {
         ...row,
@@ -478,7 +506,10 @@ export function addValue(
     return fail("TOO_MANY_VALUES", { maximum: maxValues });
   if (idsOf(draft).has(value.id)) return fail("DUPLICATE_ID");
   const others = liveOptions(draft).filter((option) => option.id !== optionId);
-  const created = others.reduce((product, option) => product * liveValues(option).length, 1);
+  const created = others.reduce(
+    (product, option) => product * liveValues(option).length,
+    1,
+  );
   const projected = liveRows(draft).length + created;
   if (projected > maxVariants)
     return fail("TOO_MANY_VARIANTS", { projected, maximum: maxVariants });
@@ -502,17 +533,23 @@ export function addValue(
   const rows = [
     ...combinations(
       others.map(
-        (option) => [option.id, liveValues(option).map((other) => other.id)] as const,
+        (option) =>
+          [option.id, liveValues(option).map((other) => other.id)] as const,
       ),
     ),
   ].map((combination) => {
     const full = { ...fixed, ...combination, [optionId]: value.id };
     return newRow(ref++, full, sourceFor(draft, full, optionId));
   });
-  return done(withRows({ ...draft, options }, [...draft.rows, ...rows], rows.length));
+  return done(
+    withRows({ ...draft, options }, [...draft.rows, ...rows], rows.length),
+  );
 }
 
-const keyOf = (draft: EditorDraft, combination: Readonly<Record<string, string>>) =>
+const keyOf = (
+  draft: EditorDraft,
+  combination: Readonly<Record<string, string>>,
+) =>
   liveOptions(draft)
     .map((option) => combination[option.id])
     .join(",");
@@ -523,8 +560,10 @@ export function uncreatedCount(draft: EditorDraft): number {
   if (options.length === 0) return 0;
   return Math.max(
     0,
-    options.reduce((product, option) => product * liveValues(option).length, 1) -
-      liveRows(draft).length,
+    options.reduce(
+      (product, option) => product * liveValues(option).length,
+      1,
+    ) - liveRows(draft).length,
   );
 }
 
@@ -536,7 +575,9 @@ export function uncreatedCombinations(
   const { offset = 0, limit = uncreatedPageSize } = page;
   const options = liveOptions(draft);
   if (options.length === 0) return { items: [], hasMore: false };
-  const taken = new Set(liveRows(draft).map((row) => keyOf(draft, row.combination)));
+  const taken = new Set(
+    liveRows(draft).map((row) => keyOf(draft, row.combination)),
+  );
   const fixed = Object.fromEntries(
     draft.options
       .filter((option) => option.marked)
@@ -545,7 +586,9 @@ export function uncreatedCombinations(
   const items: { combination: Record<string, string>; label: string }[] = [];
   let skipped = 0;
   for (const combination of combinations(
-    options.map((option) => [option.id, liveValues(option).map((v) => v.id)] as const),
+    options.map(
+      (option) => [option.id, liveValues(option).map((v) => v.id)] as const,
+    ),
   )) {
     if (taken.has(keyOf(draft, combination))) continue;
     if (skipped < offset) {
@@ -575,7 +618,10 @@ export function addCombination(
   return done(
     withRows(
       draft,
-      [...draft.rows, newRow(draft.nextRef, combination, sourceFor(draft, combination))],
+      [
+        ...draft.rows,
+        newRow(draft.nextRef, combination, sourceFor(draft, combination)),
+      ],
       1,
     ),
   );
@@ -583,7 +629,11 @@ export function addCombination(
 
 // Renombrar, mover y editar
 
-const moved = <T>(items: readonly T[], from: number, to: number): readonly T[] => {
+const moved = <T>(
+  items: readonly T[],
+  from: number,
+  to: number,
+): readonly T[] => {
   if (from < 0) return items;
   const rest = items.filter((_, index) => index !== from);
   rest.splice(Math.max(0, Math.min(to, rest.length)), 0, items[from]);
@@ -641,10 +691,16 @@ const mapRows = (
   only?: ReadonlySet<string>,
 ): EditorDraft => ({
   ...draft,
-  rows: draft.rows.map((row) => (!only || only.has(row.ref) ? change(row) : row)),
+  rows: draft.rows.map((row) =>
+    !only || only.has(row.ref) ? change(row) : row,
+  ),
 });
 
-export const setRow = (draft: EditorDraft, ref: string, patch: RowPatch): EditorDraft =>
+export const setRow = (
+  draft: EditorDraft,
+  ref: string,
+  patch: RowPatch,
+): EditorDraft =>
   mapRows(draft, (row) => ({ ...row, ...patch }), new Set([ref]));
 
 /** **Aplicar a todas**: copia un precio de venta o de compra a todas las filas vivas. */
@@ -725,12 +781,22 @@ export function removeRow(draft: EditorDraft, ref: string): Edit {
   const row = draft.rows.find((candidate) => candidate.ref === ref);
   if (!row) return fail("ROW_NOT_FOUND");
   if (row.saved) return fail("SAVED_VARIANT");
-  return done(mapRows(draft, (candidate) => ({ ...candidate, marked: true }), new Set([ref])));
+  return done(
+    mapRows(
+      draft,
+      (candidate) => ({ ...candidate, marked: true }),
+      new Set([ref]),
+    ),
+  );
 }
 export const undoRemoveRow = (draft: EditorDraft, ref: string): EditorDraft =>
   mapRows(draft, (row) => ({ ...row, marked: false }), new Set([ref]));
 
-const markValue = (draft: EditorDraft, valueId: string, marked: boolean): EditorDraft => ({
+const markValue = (
+  draft: EditorDraft,
+  valueId: string,
+  marked: boolean,
+): EditorDraft => ({
   ...draft,
   options: draft.options.map((option) => ({
     ...option,
@@ -752,17 +818,24 @@ export function removeValue(draft: EditorDraft, valueId: string): Edit {
     return fail("VALUE_FOR_EXISTING_VARIANTS");
   return done(markValue(draft, valueId, true));
 }
-export const undoRemoveValue = (draft: EditorDraft, valueId: string): EditorDraft =>
-  markValue(draft, valueId, false);
+export const undoRemoveValue = (
+  draft: EditorDraft,
+  valueId: string,
+): EditorDraft => markValue(draft, valueId, false);
 
 /** Solo una opción sin guardar: quitar una guardada queda fuera de esta versión. */
 export function removeOption(draft: EditorDraft, optionId: string): Edit {
   const option = draft.options.find((candidate) => candidate.id === optionId);
   if (!option) return fail("OPTION_NOT_FOUND");
   if (option.saved) return fail("SAVED_OPTION");
-  return done(mapOption(draft, optionId, (candidate) => ({ ...candidate, marked: true })));
+  return done(
+    mapOption(draft, optionId, (candidate) => ({ ...candidate, marked: true })),
+  );
 }
-export const undoRemoveOption = (draft: EditorDraft, optionId: string): EditorDraft =>
+export const undoRemoveOption = (
+  draft: EditorDraft,
+  optionId: string,
+): EditorDraft =>
   mapOption(draft, optionId, (option) => ({ ...option, marked: false }));
 
 // Lo que se envía al guardar
@@ -826,7 +899,24 @@ export const rowFullName = (
   variantFullName(
     groupName,
     draft.options.flatMap((option) => {
-      const value = option.values.find((v) => v.id === row.combination[option.id]);
+      const value = option.values.find(
+        (v) => v.id === row.combination[option.id],
+      );
       return value ? [value] : [];
     }),
   );
+
+const SKU_FORMAT = /^[a-zA-Z0-9_]+$/;
+
+/** Problemas que el servidor también rechazaría, por producto, para marcar la fila antes de enviar. */
+export function rowIssues(draft: EditorDraft): Record<string, string> {
+  const issues: Record<string, string> = {};
+  for (const row of liveRows(draft)) {
+    if (!(row.price > 0))
+      issues[row.productId] = "Escribe un precio mayor que cero";
+    else if (row.sku?.trim() && !SKU_FORMAT.test(row.sku.trim()))
+      issues[row.productId] =
+        "El código solo puede contener letras, números y guion bajo";
+  }
+  return issues;
+}

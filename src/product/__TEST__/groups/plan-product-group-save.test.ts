@@ -73,12 +73,15 @@ const emptyState: ProductGroupState = {
   skuOwners: [],
 };
 
-const stateProduct = (over: Partial<ProductGroupState["products"][number]>) => ({
+const stateProduct = (
+  over: Partial<ProductGroupState["products"][number]>,
+) => ({
   id: randomUUID(),
   groupId: null as string | null,
   groupName: null as string | null,
   variantKey: null as string | null,
-  productType: "SINGLE_PRODUCT" as ProductGroupState["products"][number]["productType"],
+  productType:
+    "SINGLE_PRODUCT" as ProductGroupState["products"][number]["productType"],
   unitType: "UNIT" as ProductGroupState["products"][number]["unitType"],
   name: "Producto",
   stock: 0,
@@ -87,7 +90,9 @@ const stateProduct = (over: Partial<ProductGroupState["products"][number]>) => (
   ...over,
 });
 
-const input = (over: Partial<SaveProductGroupInput> = {}): SaveProductGroupInput =>
+const input = (
+  over: Partial<SaveProductGroupInput> = {},
+): SaveProductGroupInput =>
   ({ ...base, variants: six(), ...over }) as SaveProductGroupInput;
 
 const rejection = (result: ReturnType<typeof planProductGroupSave>) => {
@@ -217,7 +222,9 @@ describe("planProductGroupSave", () => {
   test("rechaza dos variantes con la misma combinación", () => {
     const variants = six();
     variants[1] = { ...variants[1], valueIds: variants[0].valueIds };
-    const result = rejection(planProductGroupSave(input({ variants }), emptyState));
+    const result = rejection(
+      planProductGroupSave(input({ variants }), emptyState),
+    );
     expect(result.type).toBe("ProductGroupInvalid");
     expect(result.rows?.map((r) => r.productId)).toContain(
       variants[1].productId,
@@ -294,7 +301,9 @@ describe("planProductGroupSave", () => {
         variants: [
           existing(a, [ids.rojo, ids.v40, cuero.id]),
           existing(b, [ids.rojo, ids.v41, cuero.id]),
-          newVariant(ids.rojo, ids.v40, { valueIds: [ids.rojo, ids.v40, tela.id] }),
+          newVariant(ids.rojo, ids.v40, {
+            valueIds: [ids.rojo, ids.v40, tela.id],
+          }),
         ],
       }),
       state,
@@ -313,7 +322,10 @@ describe("planProductGroupSave", () => {
 
   test("rechaza vincular un producto por kilo, un pack o una variante de otro producto", () => {
     const kg = stateProduct({ unitType: "KG" });
-    const pack = stateProduct({ productType: "PACKAGE_PRODUCT", unitType: null });
+    const pack = stateProduct({
+      productType: "PACKAGE_PRODUCT",
+      unitType: null,
+    });
     const other = stateProduct({
       groupId: randomUUID(),
       groupName: "Adidas F50 Pro",
@@ -376,7 +388,9 @@ describe("planProductGroupSave", () => {
     const result = rejection(
       planProductGroupSave(input({ variants }), {
         ...emptyState,
-        skuOwners: [{ sku: "F50R42", productName: "Adidas F50 Club - Negro / 42" }],
+        skuOwners: [
+          { sku: "F50R42", productName: "Adidas F50 Club - Negro / 42" },
+        ],
       }),
     );
     expect(result.rows?.[0]).toEqual({
@@ -418,7 +432,10 @@ describe("planProductGroupSave", () => {
         },
       ),
     );
-    expect(result.rows?.[0]).toMatchObject({ productId: a.id, field: "hidden" });
+    expect(result.rows?.[0]).toMatchObject({
+      productId: a.id,
+      field: "hidden",
+    });
   });
 
   test("quita de la opción el valor que se quedó sin variantes", () => {

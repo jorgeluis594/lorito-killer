@@ -1,9 +1,6 @@
 import type { ErrorResponse, response } from "@/lib/types";
 import type { SaveProductGroupInput } from "@/product/groups/schema";
-import type {
-  ProductGroup,
-  ProductGroupOption,
-} from "@/product/groups/types";
+import type { ProductGroup, ProductGroupOption } from "@/product/groups/types";
 import {
   variantDeletionBlock,
   variantFullName,
@@ -20,7 +17,11 @@ export type ProductGroupState = Readonly<{
     groupId: string | null;
     groupName: string | null;
     variantKey: string | null;
-    productType: "SINGLE_PRODUCT" | "PACKAGE_PRODUCT" | "SERVICE_PRODUCT" | "DISH";
+    productType:
+      | "SINGLE_PRODUCT"
+      | "PACKAGE_PRODUCT"
+      | "SERVICE_PRODUCT"
+      | "DISH";
     unitType: "UNIT" | "KG" | null;
     name: string;
     stock: number;
@@ -80,7 +81,9 @@ export const planProductGroupSave = (
         type: "ProductGroupExists",
         message: "Este producto ya fue creado",
       };
-    if (new Date(input.expectedUpdatedAt).getTime() !== group.updatedAt.getTime())
+    if (
+      new Date(input.expectedUpdatedAt).getTime() !== group.updatedAt.getTime()
+    )
       return {
         success: false,
         type: "ProductGroupChanged",
@@ -106,7 +109,8 @@ export const planProductGroupSave = (
     optionNames.add(name);
     const valueNames = new Set<string>();
     for (const value of [{ id: option.id, name: "" }, ...option.values]) {
-      if (optionIds.has(value.id)) return invalid("Hay ids repetidos en las opciones");
+      if (optionIds.has(value.id))
+        return invalid("Hay ids repetidos en las opciones");
       optionIds.add(value.id);
       if (value.name === "") continue;
       const valueName = normalize(value.name);
@@ -147,7 +151,8 @@ export const planProductGroupSave = (
 
     const ids = new Set(variant.valueIds);
     const matched = input.options.every(
-      (option) => option.values.filter((value) => ids.has(value.id)).length === 1,
+      (option) =>
+        option.values.filter((value) => ids.has(value.id)).length === 1,
     );
     if (
       !matched ||
@@ -178,11 +183,17 @@ export const planProductGroupSave = (
       if (group !== null && current.groupId === group.id) {
         const kept = (current.variantKey ?? "").split("|");
         if (!kept.every((id) => ids.has(id))) {
-          row("product", "No se puede cambiar la combinación de una variante guardada");
+          row(
+            "product",
+            "No se puede cambiar la combinación de una variante guardada",
+          );
           continue;
         }
       } else if (current.groupId !== null) {
-        row("product", `Este producto ya es variante de ${current.groupName ?? "otro producto"}`);
+        row(
+          "product",
+          `Este producto ya es variante de ${current.groupName ?? "otro producto"}`,
+        );
         continue;
       } else if (
         current.productType !== "SINGLE_PRODUCT" ||
@@ -274,11 +285,12 @@ export const planProductGroupSave = (
     else seen.set(sku, variant.name);
   }
 
-  if (rows.length > 0)
-    return invalid("Revisa las filas marcadas", rows);
+  if (rows.length > 0) return invalid("Revisa las filas marcadas", rows);
 
   // 10. Valores sin variantes.
-  const used = new Set(planned.flatMap(({ variant }) => variant.variantKey.split("|")));
+  const used = new Set(
+    planned.flatMap(({ variant }) => variant.variantKey.split("|")),
+  );
   const options = input.options.map((option) => ({
     ...option,
     values: option.values.filter((value) => used.has(value.id)),
@@ -291,7 +303,9 @@ export const planProductGroupSave = (
       creates: planned
         .filter((p) => p.kind === "new")
         .map(({ variant, stock }) => ({ ...variant, stock })),
-      updates: planned.filter((p) => p.kind === "existing").map((p) => p.variant),
+      updates: planned
+        .filter((p) => p.kind === "existing")
+        .map((p) => p.variant),
       deletes: [...deleted],
     },
   };
