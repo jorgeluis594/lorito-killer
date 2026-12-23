@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import prisma from "@/lib/prisma";
 
+const authMock = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getSession: authMock.getSession }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/document/tax-dispatch-outbox", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/document/tax-dispatch-outbox")>()),
+  enqueueDocumentTaxDispatch: vi.fn(),
+}));
+
 const session = vi.hoisted(() => ({
   user: {
     id: "u",
@@ -13,7 +21,8 @@ const session = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/authorization/server", () => ({
+vi.mock("@/authorization/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/authorization/server")>()),
   protectedRoute:
     (_guard: unknown, fn: (req: Request, user: unknown) => unknown) =>
     (req: Request) =>
@@ -27,6 +36,12 @@ import {
 } from "@/product/groups/catalog-repository";
 import { getMany } from "@/product/db_repository";
 import type { CatalogEntry } from "@/product/groups/types";
+import { create } from "@/order/actions";
+import type { Order } from "@/order/types";
+import {
+  createFixture,
+  type RestaurantFixture,
+} from "./helpers/restaurant-fixture";
 
 const db = () => prisma();
 const companyId = randomUUID();
@@ -453,5 +468,101 @@ describe("catálogo agrupado", () => {
     if (!res.success) throw new Error(res.message);
     // 10 sueltos + 6 variantes + 1 de «Roto»; el oculto no sale.
     expect(res.data).toHaveLength(17);
+  });
+});
+
+describe("venta de una variante", () => {
+  let f: RestaurantFixture;
+  const saleGroupId = randomUUID();
+  const redId = randomUUID();
+  const blackId = randomUUID();
+  const variantIds = { red: randomUUID(), black: randomUUID() };
+
+  beforeAll(async () => {
+    f = await createFixture("catalog-sale");
+    authMock.getSession.mockResolvedValue({ user: f.user("cashier") });
+    await db().productGroup.create({
+      data: {
+        id: saleGroupId,
+        companyId: f.ids.company,
+        name: "Gorra Nike",
+        options: [
+          {
+            id: randomUUID(),
+            name: "Color",
+            values: [
+              { id: redId, name: "Rojo" },
+              { id: blackId, name: "Negro" },
+            ],
+          },
+        ],
+      },
+    });
+    await db().product.createMany({
+      data: [
+        { id: variantIds.red, name: "Gorra Nike - Rojo", valueId: redId },
+        { id: variantIds.black, name: "Gorra Nike - Negro", valueId: blackId },
+      ].map(({ id, name, valueId }) => ({
+        id,
+        name,
+        companyId: f.ids.company,
+        price: 50,
+        purchasePrice: 20,
+        stock: 5,
+        groupId: saleGroupId,
+        variantKey: valueId,
+        ...base,
+      })),
+    });
+  });
+
+  afterAll(async () => {
+    await f.destroy();
+  });
+
+  test("vender una variante descuenta solo su stock y el comprobante lleva su nombre completo", async () => {
+    const order: Order = {
+      companyId: f.ids.company,
+      cashShiftId: f.ids.cashShift,
+      orderItems: [
+        {
+          id: randomUUID(),
+          productId: variantIds.red,
+          productName: "Gorra Nike - Rojo",
+          productPrice: 50,
+          quantity: 2,
+          unitType: "unit",
+          netTotal: 100,
+          discountAmount: 0,
+          total: 100,
+        },
+      ],
+      netTotal: 100,
+      discountAmount: 0,
+      total: 100,
+      status: "completed",
+      documentType: "receipt",
+      payments: [
+        { cashShiftId: f.ids.cashShift, amount: 100, method: "credit_card" },
+      ],
+      createdAt: new Date(),
+    };
+    const result = await create(f.ids.cashier, order);
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    if (!result.success) return;
+    f.orderIds.push(result.data.order.id!);
+
+    const stocks = await db().product.findMany({
+      where: { id: { in: Object.values(variantIds) } },
+      select: { id: true, stock: true },
+    });
+    expect(
+      Object.fromEntries(stocks.map((p) => [p.id, p.stock?.toNumber()])),
+    ).toEqual({ [variantIds.red]: 3, [variantIds.black]: 5 });
+
+    const document = await f.documentFor(result.data.order.id!);
+    const { result: sent, bodies } = await f.sendToFactpro(document.id);
+    expect(sent.success).toBe(true);
+    expect(bodies[0].items[0].descripcion).toBe("Gorra Nike - Rojo");
   });
 });

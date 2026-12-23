@@ -51,9 +51,9 @@ describe("selectableValues", () => {
       color: ["rojo", "negro"],
       talla: ["42"],
     });
-    expect(selectableValues(options, variants, { color: "rojo" }).talla).toEqual(
-      ["40", "41"],
-    );
+    expect(
+      selectableValues(options, variants, { color: "rojo" }).talla,
+    ).toEqual(["40", "41"]);
   });
 
   test("deshabilita el color que no existe en la talla elegida", () => {

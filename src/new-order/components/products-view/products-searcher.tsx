@@ -13,7 +13,11 @@ import {
   SelectValue,
 } from "@/shared/components/ui/select";
 import { Skeleton } from "@/shared/components/ui/skeleton";
-import { getMany, findProduct } from "@/product/api_repository";
+import { findProduct } from "@/product/api_repository";
+import { getCatalog } from "@/product/groups/api_repository";
+import VariantSelector from "@/product/groups/components/variant-selector";
+import { summarizeVariants } from "@/product/groups/use-cases/group-summary";
+import type { CatalogEntry } from "@/product/groups/types";
 import { type Product, type SortKey, isSingleProduct } from "@/product/types";
 import { sortOptions } from "@/product/constants";
 import { useCategoryStore } from "@/category/components/category-store-provider";
@@ -43,7 +47,11 @@ export default function ProductsSearcher({
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("all");
   const [sortBy, setSortBy] = useState<SortKey>("name_asc");
-  const [products, setProducts] = useState<Product[]>([]);
+  const [entries, setEntries] = useState<CatalogEntry[]>([]);
+  const [variantTarget, setVariantTarget] = useState<Extract<
+    CatalogEntry,
+    { kind: "group" }
+  > | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -74,13 +82,13 @@ export default function ProductsSearcher({
     setActive(-1);
     const timeout = setTimeout(async () => {
       try {
-        const response = await getMany({
+        const response = await getCatalog({
           q: search.trim(),
           categoryId: categoryId !== "all" ? categoryId : undefined,
           sortBy,
         });
         if (cancelled) return;
-        if (response.success) setProducts(response.data);
+        if (response.success) setEntries(response.data);
         else setError(response.message);
       } catch {
         if (!cancelled)
@@ -155,9 +163,19 @@ export default function ProductsSearcher({
     finishAdding(product, resetSearch);
   }
 
+  function selectEntry(entry: CatalogEntry) {
+    if (entry.kind === "product") {
+      selectProduct(entry.product);
+      return;
+    }
+    // Con una sola variante visible no hay nada que elegir.
+    if (entry.variants.length === 1) selectProduct(entry.variants[0]);
+    else setVariantTarget(entry);
+  }
+
   async function submitSearch() {
-    if (!loading && !error && active >= 0 && products[active]) {
-      selectProduct(products[active]);
+    if (!loading && !error && active >= 0 && entries[active]) {
+      selectEntry(entries[active]);
       return;
     }
     const query = search.trim();
@@ -230,12 +248,12 @@ export default function ProductsSearcher({
               if (
                 (event.key === "ArrowDown" || event.key === "ArrowUp") &&
                 !loading &&
-                products.length
+                entries.length
               ) {
                 event.preventDefault();
                 setActive((index) =>
                   event.key === "ArrowDown"
-                    ? Math.min(index + 1, products.length - 1)
+                    ? Math.min(index + 1, entries.length - 1)
                     : Math.max(index - 1, 0),
                 );
               }
@@ -323,55 +341,88 @@ export default function ProductsSearcher({
                 Reintentar
               </Button>
             </div>
-          ) : products.length === 0 ? (
+          ) : entries.length === 0 ? (
             <p className="p-6 text-sm text-muted-foreground">
               No encontramos productos. Prueba otro nombre, escanea el código o
               cambia la categoría.
             </p>
           ) : (
-            products.map((product, index) => (
-              <button
-                type="button"
-                role="option"
-                aria-selected={active === index}
-                id={`sale-result-${index}`}
-                key={product.id}
-                className={cn(
-                  "mb-2 flex min-h-20 w-full items-center gap-4 rounded-lg border border-transparent px-4 py-4 text-left hover:border-input hover:bg-accent focus-visible:bg-accent",
-                  active === index && "bg-accent",
-                )}
-                onClick={() => selectProduct(product)}
-              >
-                <ProductThumbnail
-                  src={product.photos?.[0]?.url}
-                  className="size-12 sm:size-20"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block font-semibold">{product.name}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {product.sku ? `${product.sku} · ` : ""}
-                    {isSingleProduct(product)
-                      ? `${product.stock} ${product.unitType === "kg" ? "kg" : "und"} en stock`
-                      : product.type === "ServiceProduct"
-                        ? "Servicio"
-                        : "Paquete"}
-                  </span>
-                </span>
-                <span className="shrink-0 text-right font-semibold tabular-nums">
-                  {formatPrice(product.price)}
-                  {isSingleProduct(product) && product.unitType === "kg" && (
-                    <span className="block text-xs font-normal">por kg</span>
+            entries.map((entry, index) => {
+              const group = entry.kind === "group";
+              const product = group ? entry.variants[0] : entry.product;
+              const summary = group ? summarizeVariants(entry.variants) : null;
+              return (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active === index}
+                  id={`sale-result-${index}`}
+                  key={group ? entry.group.id : product.id}
+                  className={cn(
+                    "mb-2 flex min-h-20 w-full items-center gap-4 rounded-lg border border-transparent px-4 py-4 text-left hover:border-input hover:bg-accent focus-visible:bg-accent",
+                    active === index && "bg-accent",
                   )}
-                </span>
-                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-primary">
-                  <Plus className="size-4" aria-hidden="true" />
-                  Agregar
-                </span>
-              </button>
-            ))
+                  onClick={() => selectEntry(entry)}
+                >
+                  <ProductThumbnail
+                    src={product.photos?.[0]?.url}
+                    className="size-12 sm:size-20"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">
+                      {group ? entry.group.name : product.name}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {summary
+                        ? `${summary.count} ${summary.count === 1 ? "variante" : "variantes"} · ${summary.stock} und en stock`
+                        : `${product.sku ? `${product.sku} · ` : ""}${
+                            isSingleProduct(product)
+                              ? `${product.stock} ${product.unitType === "kg" ? "kg" : "und"} en stock`
+                              : product.type === "ServiceProduct"
+                                ? "Servicio"
+                                : "Paquete"
+                          }`}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right font-semibold tabular-nums">
+                    {summary && summary.minPrice !== summary.maxPrice && (
+                      <span className="block text-xs font-normal">desde</span>
+                    )}
+                    {formatPrice(summary ? summary.minPrice : product.price)}
+                    {isSingleProduct(product) && product.unitType === "kg" && (
+                      <span className="block text-xs font-normal">por kg</span>
+                    )}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-primary">
+                    <Plus className="size-4" aria-hidden="true" />
+                    {group && (summary?.count ?? 0) > 1 ? "Elegir" : "Agregar"}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
       </div>
+      {variantTarget && (
+        <VariantSelector
+          open
+          group={variantTarget.group}
+          variants={variantTarget.variants}
+          continues={(variant) => {
+            const entry = productEntry(
+              saleModifiers.status,
+              saleModifiers.catalog,
+              variant.id!,
+            );
+            return entry === "selector" || entry === "wait";
+          }}
+          onCancel={() => setVariantTarget(null)}
+          onConfirm={(variant) => {
+            setVariantTarget(null);
+            selectProduct(variant);
+          }}
+        />
+      )}
       {kgProduct && (
         <KgCalculatorForm
           key={weightSelection.id}
@@ -389,7 +440,8 @@ export default function ProductsSearcher({
             const item = weightSelection.line
               ? undefined
               : getOrderItemByProduct(kgProduct.id!);
-            if (weightSelection.line) addProduct(kgProduct, kg, weightSelection.line);
+            if (weightSelection.line)
+              addProduct(kgProduct, kg, weightSelection.line);
             else if (item)
               updateOrderItem({ ...item, quantity: plus(item.quantity)(kg) });
             else addProduct(kgProduct, kg);

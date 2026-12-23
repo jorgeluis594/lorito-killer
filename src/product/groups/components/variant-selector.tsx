@@ -184,10 +184,7 @@ export default function VariantSelector({
   // Al agregar, el foco lo lleva el buscador; al cerrar sin agregar, vuelve a la fila.
   const confirmed = useRef(false);
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => !next && onCancel()}
-    >
+    <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
       <DialogContent
         className={cn(
           "flex max-h-[92dvh] w-full flex-col gap-0 p-0 sm:max-w-lg",
