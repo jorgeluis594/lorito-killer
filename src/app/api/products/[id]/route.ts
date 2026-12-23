@@ -2,6 +2,7 @@ import {
   find as findProduct,
   update as UpdateProduct,
   deleteProduct,
+  findProductGroupedResponse,
   findBy,
   orderByProductIdCount,
 } from "@/product/db_repository";
@@ -19,15 +20,10 @@ const isModifierIdList = (value: unknown): value is string[] =>
   value.length <= MODIFIER_IDS_MAX &&
   value.every((id) => typeof id === "string" && id.length > 0);
 
-const groupedResponse = () =>
-  NextResponse.json(
-    {
-      success: false,
-      type: "ProductGrouped",
-      message: "El producto es una variante: edítalo desde su grupo",
-    },
-    { status: 409 },
-  );
+const groupedResponse = async (companyId: string, id: string) =>
+  NextResponse.json(await findProductGroupedResponse(companyId, id), {
+    status: 409,
+  });
 
 export const PUT = protectedRoute(
   { resource: "products", action: "update" },
@@ -56,7 +52,8 @@ export const PUT = protectedRoute(
         { status: 404 },
       );
     }
-    if (findProductResponse.data.groupId) return groupedResponse();
+    if (findProductResponse.data.groupId)
+      return groupedResponse(user.companyId, id);
     const changesKitchen =
       productData.kitchenId !== undefined &&
       productData.kitchenId !== findProductResponse.data.kitchenId;
@@ -118,7 +115,8 @@ export const DELETE = protectedRoute(
         { status: 404 },
       );
     }
-    if (findProductResponse.data.groupId) return groupedResponse();
+    if (findProductResponse.data.groupId)
+      return groupedResponse(user.companyId, id);
 
     revalidatePath("/api/products");
 

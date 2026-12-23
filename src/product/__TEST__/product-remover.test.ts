@@ -9,7 +9,7 @@ describe("eliminar un producto suelto", () => {
     const grouped = {
       success: false as const,
       type: "ProductGrouped" as const,
-      message: "Este producto ahora es una variante. Recarga la lista",
+      message: "Este producto ahora es una variante de Adidas. Recarga la lista",
     };
     const remove = productRemoverCreator(
       vi.fn().mockResolvedValue(grouped),
