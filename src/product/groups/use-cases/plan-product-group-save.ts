@@ -2,6 +2,7 @@ import type { ErrorResponse, response } from "@/lib/types";
 import type { SaveProductGroupInput } from "@/product/groups/schema";
 import type { ProductGroup, ProductGroupOption } from "@/product/groups/types";
 import {
+  DELETION_BLOCK_MESSAGE as BLOCK_MESSAGE,
   variantDeletionBlock,
   normalizeOptionText as normalize,
   variantFullName,
@@ -58,12 +59,6 @@ const invalid = (message: string, rows?: Row[]): response<never> => ({
   message,
   ...(rows && rows.length > 0 ? { rows } : {}),
 });
-
-const BLOCK_MESSAGE = {
-  sales: "ya tiene ventas. Puedes ocultarla",
-  stock: "todavía tiene stock. Ajusta el stock a 0 o puedes ocultarla",
-  package: "está en un pack. Quítala del pack o puedes ocultarla",
-} as const;
 
 /** Decide si el guardado es válido y qué se escribe. Pura: no lee ni escribe nada. */
 export const planProductGroupSave = (

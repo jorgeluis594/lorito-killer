@@ -1317,9 +1317,16 @@ export const deleteProduct = async (
   product: Product,
 ): Promise<response<Product>> => {
   try {
-    const deletedProduct = await prisma().product.delete({
-      where: { id: product.id },
+    // La condición va en el borrado: una variante nunca se elimina como producto suelto.
+    const { count } = await prisma().product.deleteMany({
+      where: { id: product.id, companyId: product.companyId, groupId: null },
     });
+    if (count === 0)
+      return {
+        success: false,
+        type: "ProductGrouped",
+        message: "El producto no existe o ahora es una variante",
+      };
     return { success: true, data: product };
   } catch (error: any) {
     return { success: false, message: error.message };

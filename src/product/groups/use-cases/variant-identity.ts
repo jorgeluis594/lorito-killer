@@ -64,6 +64,13 @@ export const variantDeletionBlock = (product: {
   return null;
 };
 
+/** Por qué no se elimina, con la salida que se ofrece: ocultarla. */
+export const DELETION_BLOCK_MESSAGE = {
+  sales: "ya tiene ventas. Puedes ocultarla",
+  stock: "todavía tiene stock. Ajusta el stock a 0 o puedes ocultarla",
+  package: "está en un pack. Quítala del pack o puedes ocultarla",
+} as const;
+
 /** Texto de una opción o valor sin distinguir mayúsculas ni espacios de los bordes. */
 export const normalizeOptionText = (value: string) =>
   value.trim().toLowerCase();
