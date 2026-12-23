@@ -96,9 +96,9 @@ Caminos alternos:
 **Selector de variante** (Nueva venta): hoja inferior en el celular y diálogo en escritorio, como el de modificadores.
 
 - Cabecera con el nombre y la imagen. Un grupo de botones por opción, en el orden de la ficha.
-- Un valor sin ninguna variante para lo ya elegido aparece deshabilitado. Si una opción tiene un solo valor, viene elegida.
+- Un valor sin ninguna variante para lo ya elegido aparece deshabilitado; tocar un valor elegido lo libera. Si una opción tiene un solo valor, viene elegida.
 - Con la combinación completa muestra precio y stock. Sin completar, el botón dice «Elige talla» y está deshabilitado.
-- Una variante en cero muestra «Sin stock» y se puede agregar, como cualquier producto hoy; el cobro la rechaza.
+- Una variante en cero muestra «Sin stock» y se puede tocar; como cualquier producto hoy, el carrito la quita de inmediato y avisa que no tiene stock.
 - Si solo queda una variante visible, se agrega sin abrir el selector.
 - Al cerrar se conservan la búsqueda y la lista, y el foco vuelve a la fila.
 
@@ -203,4 +203,4 @@ Los permisos de productos no cambian.
 - Una sola imagen para el producto en esta versión; los productos vinculados conservan la suya.
 - El código de una variante no puede repetirse en la empresa.
 - **Desocultar** el producto muestra todas sus variantes.
-- Una variante sin stock se puede agregar al carrito y el cobro la rechaza, igual que hoy.
+- Una variante sin stock se puede tocar, pero el carrito la quita y avisa, igual que hoy con cualquier producto.
