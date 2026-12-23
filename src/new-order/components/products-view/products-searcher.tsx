@@ -122,7 +122,7 @@ export default function ProductsSearcher({
     input.current?.focus();
     // Tras los modificadores de una variante, el diálogo de modificadores
     // devuelve el foco a un botón que ya no existe: se vuelve a llevar al buscador.
-    if (fromVariant) setTimeout(() => input.current?.focus(), 50);
+    if (fromVariant) setTimeout(() => input.current?.focus(), 0);
   }
 
   function selectProduct(

@@ -498,6 +498,17 @@ describe("empresa sin grupos", () => {
         ...base,
       })),
     });
+    // Un oculto: ninguna de las dos lecturas lo devuelve.
+    await db().product.create({
+      data: {
+        companyId: plainCompanyId,
+        name: "Camisa oculta",
+        price: 10,
+        stock: 2,
+        hidden: true,
+        ...base,
+      },
+    });
   });
 
   afterAll(async () => {
@@ -520,6 +531,7 @@ describe("empresa sin grupos", () => {
       });
       if (!flat.success || !catalog.success) throw new Error("falló");
       expect(flat.data.length).toBeGreaterThan(0);
+      expect(flat.data.map((p) => p.name)).not.toContain("Camisa oculta");
       expect(catalog.data.every((entry) => entry.kind === "product")).toBe(
         true,
       );
