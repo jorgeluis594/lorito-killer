@@ -770,11 +770,6 @@ const updatePackageProduct = async (
   return product;
 };
 
-/**
- * Callback de `update`: valida la Kitchen y escribe el producto con `tx`.
- * Anota en `state` si la edición reactiva un producto oculto, antes de validar
- * la Kitchen: si esa validación lanza, el llamador igual sabe etiquetar el error.
- */
 /** Única fuente del rechazo al editar o eliminar como suelto un producto que ya es variante. */
 export const productGroupedResponse = (groupName?: string): ErrorResponse => ({
   success: false,
@@ -795,6 +790,11 @@ export const findProductGroupedResponse = async (
   return productGroupedResponse(product?.group?.name);
 };
 
+/**
+ * Callback de `update`: valida la Kitchen y escribe el producto con `tx`.
+ * Anota en `state` si la edición reactiva un producto oculto, antes de validar
+ * la Kitchen: si esa validación lanza, el llamador igual sabe etiquetar el error.
+ */
 export const updateProductWithin = async (
   db: Prisma.TransactionClient,
   input: Product,
