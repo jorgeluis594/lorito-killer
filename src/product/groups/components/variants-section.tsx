@@ -30,6 +30,7 @@ import {
   chooseCurrentRow,
   createDraft,
   liveRows,
+  removalBlock,
   removeOption,
   removeRow,
   rowLabel,
@@ -196,6 +197,23 @@ export default function VariantsSection({
       currentProductId ? { productId: currentProductId } : null,
     );
   const issues = buffer ? optionIssues(working, buffer) : [];
+  const lockedValues = new Map<string, string | null>();
+  for (const option of working.options) {
+    for (const value of option.values) {
+      const block = removalBlock(working, value.id);
+      if (block === "saved") lockedValues.set(value.id, null);
+      if (block === "current")
+        lockedValues.set(
+          value.id,
+          "Es la combinación del producto actual. Para quitarlo, primero elige otra en «¿Qué combinación es el producto actual?».",
+        );
+      if (block === "existing")
+        lockedValues.set(
+          value.id,
+          "Es el valor que toman las variantes guardadas. Cámbialo en «Las variantes actuales serán».",
+        );
+    }
+  }
 
   const startOption = () =>
     setBuffer({
@@ -314,15 +332,7 @@ export default function VariantsSection({
       {buffer && (
         <OptionEditor
           buffer={buffer}
-          savedValueIds={
-            new Set(
-              working.options.flatMap((option) =>
-                option.values
-                  .filter((value) => value.saved)
-                  .map((value) => value.id),
-              ),
-            )
-          }
+          lockedValues={lockedValues}
           issues={issues}
           askExistingValue={working.saved && buffer.isNew}
           onChange={setBuffer}

@@ -298,31 +298,45 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
       data.kitchenId !== undefined &&
       (data.kitchenId ?? null) !== (formStore.product?.kitchenId ?? null);
     const variantCount = liveRows(draft).length;
-    formStore.setPerformingAction(true);
-    setChanged(false);
     // Un guardado rechazado deja la ficha intacta: modificadores y filas se marcan.
     const modifierIds =
       modifiers.status === "ready" ? modifiers.ids : modifiers.idsForSave();
+    const input = buildSaveInput(draft, {
+      groupId: editing ? editing.group.id : newGroupId.current,
+      expectedUpdatedAt: editing?.group.updatedAt.toISOString(),
+      name: data.name,
+      description: data.description,
+      categoryIds: data.categories.map((category) => category.id!),
+      ...(kitchenChanged ? { kitchenId: data.kitchenId ?? null } : {}),
+      ...(modifierIds === undefined ? {} : { modifierIds }),
+      ...(formStore.isNew
+        ? photo
+          ? { photo: photoOf(photo) }
+          : {}
+        : photoTouched
+          ? { photo: photo ? photoOf(photo) : null }
+          : {}),
+    });
+    // Última defensa: nunca se envía una conversión que deje suelto el producto.
+    if (
+      draft.current &&
+      !input.variants.some(
+        (variant) => variant.productId === draft.current?.productId,
+      )
+    ) {
+      toast({
+        title: "Error",
+        variant: "destructive",
+        description:
+          "Falta la combinación del producto actual. Elige cuál es en «¿Qué combinación es el producto actual?»",
+      });
+      return;
+    }
+    formStore.setPerformingAction(true);
+    setChanged(false);
     let res: Awaited<ReturnType<typeof saveProductGroupAction>>;
     try {
-      res = await saveProductGroupAction(
-        buildSaveInput(draft, {
-          groupId: editing ? editing.group.id : newGroupId.current,
-          expectedUpdatedAt: editing?.group.updatedAt.toISOString(),
-          name: data.name,
-          description: data.description,
-          categoryIds: data.categories.map((category) => category.id!),
-          ...(kitchenChanged ? { kitchenId: data.kitchenId ?? null } : {}),
-          ...(modifierIds === undefined ? {} : { modifierIds }),
-          ...(formStore.isNew
-            ? photo
-              ? { photo: photoOf(photo) }
-              : {}
-            : photoTouched
-              ? { photo: photo ? photoOf(photo) : null }
-              : {}),
-        }),
-      );
+      res = await saveProductGroupAction(input);
     } catch {
       formStore.setPerformingAction(false);
       toast({

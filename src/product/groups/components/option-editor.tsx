@@ -46,8 +46,8 @@ const newValueId = () => crypto.randomUUID();
 
 type Props = {
   buffer: OptionBuffer;
-  /** Ids de los valores guardados: no se pueden quitar ni vaciar. */
-  savedValueIds: ReadonlySet<string>;
+  /** Valores que no se pueden quitar: id → motivo visible (null si es evidente). */
+  lockedValues: ReadonlyMap<string, string | null>;
   issues: readonly OptionIssue[];
   /** Solo para una opción agregada a un producto guardado. */
   askExistingValue: boolean;
@@ -59,7 +59,7 @@ type Props = {
 /** Edita una opción: su nombre y sus valores. Nada llega al borrador hasta pulsar «Listo». */
 export default function OptionEditor({
   buffer,
-  savedValueIds,
+  lockedValues,
   issues,
   askExistingValue,
   onChange: emit,
@@ -189,7 +189,7 @@ export default function OptionEditor({
                   >
                     <ArrowDown aria-hidden="true" className="h-4 w-4" />
                   </Button>
-                  {!savedValueIds.has(value.id) && values.length > 1 && (
+                  {!lockedValues.has(value.id) && values.length > 1 && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -203,6 +203,11 @@ export default function OptionEditor({
                     </Button>
                   )}
                 </div>
+                {lockedValues.get(value.id) && (
+                  <p className="text-sm text-muted-foreground">
+                    {lockedValues.get(value.id)}
+                  </p>
+                )}
                 {issue && (
                   <p
                     role="alert"
