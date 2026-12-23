@@ -147,11 +147,8 @@ const readState = async (
   state: ProductGroupState;
   /** Variantes existentes y, después, los productos que se convierten o vinculan en el orden de la ficha: de la primera que sobreviva heredan las nuevas y los vinculados. */
   references: { id: string; kitchenId: string | null }[];
-  /** Productos que hoy están ocultos, con su destino: al volverse visibles se valida. */
-  hidden: Map<
-    string,
-    { kitchenId: string | null; variantKey: string | null; name: string }
-  >;
+  /** Cada producto leído, con su destino y si hoy está oculto. */
+  known: Map<string, { kitchenId: string | null; hidden: boolean }>;
 }> => {
   const [lockedGroup] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "ProductGroup"
@@ -237,17 +234,11 @@ const readState = async (
 
   return {
     references,
-    hidden: new Map(
-      products
-        .filter((product) => product.hidden)
-        .map((product) => [
-          product.id,
-          {
-            kitchenId: product.kitchenId,
-            variantKey: product.variantKey,
-            name: product.name,
-          },
-        ]),
+    known: new Map(
+      products.map((product) => [
+        product.id,
+        { kitchenId: product.kitchenId, hidden: product.hidden },
+      ]),
     ),
     state: {
       group,
@@ -285,7 +276,7 @@ export const saveProductGroup = async (
     return await basePrisma().$transaction(
       async (tx) => {
         stage = "read_state";
-        const { state, references, hidden } = await readState(
+        const { state, references, known } = await readState(
           tx,
           companyId,
           input,
@@ -295,11 +286,9 @@ export const saveProductGroup = async (
         const planned = planProductGroupSave(input, state);
         if (!planned.success) throw new GroupSaveRejected(planned);
         const plan = planned.data;
-        // Una variante que se elimina en este guardado no sirve de referencia.
-        const reference =
-          references.find(
-            (candidate) => !plan.deletes.includes(candidate.id),
-          ) ?? null;
+        // El producto de la ficha: una variante guardada o, si no hay, el primero que se convierte o vincula.
+        // Aunque se elimine en este guardado, su destino y sus modificadores se leen antes de borrar.
+        const reference = references[0] ?? null;
         const previous = new Set(
           state.products
             .filter((product) => product.groupId === input.groupId)
@@ -309,46 +298,48 @@ export const saveProductGroup = async (
         stage = "kitchen";
         const kitchenId =
           input.kitchenId !== undefined ? input.kitchenId : undefined;
-        const visible = [...plan.creates, ...plan.updates].some(
-          (variant) => !variant.hidden,
-        );
-        const effectiveKitchen =
-          kitchenId !== undefined ? kitchenId : reference?.kitchenId ?? null;
-        if (visible && (kitchenId !== undefined || plan.creates.length > 0)) {
-          try {
-            await assertActiveKitchen(tx, companyId, effectiveKitchen);
-          } catch (error) {
-            throw new GroupSaveRejected({
-              success: false,
-              type: "KitchenConfigurationRequired",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "La cocina no está activa",
-            });
-          }
+        // Una sola regla: toda variante que queda visible y es nueva, vinculada, pasa de oculta a visible
+        // o cambia de destino valida el destino con el que termina. Una guardada que ya era visible y lo conserva, no.
+        const toValidate = new Map<string, string[]>();
+        for (const variant of [...plan.creates, ...plan.updates]) {
+          if (variant.hidden) continue;
+          const prior = known.get(variant.productId);
+          const arrives = !prior || !previous.has(variant.productId);
+          if (!arrives && !prior.hidden && kitchenId === undefined) continue;
+          const ends =
+            kitchenId !== undefined
+              ? kitchenId
+              : arrives
+                ? reference?.kitchenId ?? null
+                : prior!.kitchenId;
+          if (ends)
+            toValidate.set(ends, [
+              ...(toValidate.get(ends) ?? []),
+              variant.productId,
+            ]);
         }
-
-        // Una variante que pasa de oculta a visible valida su destino, como al desocultar un producto suelto.
-        if (kitchenId === undefined) {
-          for (const variant of plan.updates) {
-            const before = hidden.get(variant.productId);
-            if (variant.hidden || !before) continue;
-            try {
-              await assertActiveKitchen(tx, companyId, before.kitchenId);
-            } catch {
-              throw rejectRows(
-                "Revisa las filas marcadas",
-                [
-                  {
-                    productId: variant.productId,
-                    field: "hidden",
-                    message: `${variantLabel(plan.options, { name: variant.name, variantKey: variant.variantKey })} tiene un destino de preparación que ya no está activo. Desoculta el producto desde la lista para elegir otro`,
-                  },
-                ],
-                "KitchenConfigurationRequired",
-              );
-            }
+        for (const [kitchen, productIds] of toValidate) {
+          try {
+            await assertActiveKitchen(tx, companyId, kitchen);
+          } catch {
+            const labels = new Map(
+              [...plan.creates, ...plan.updates].map((variant) => [
+                variant.productId,
+                variantLabel(plan.options, {
+                  name: variant.name,
+                  variantKey: variant.variantKey,
+                }),
+              ]),
+            );
+            throw rejectRows(
+              "Revisa las filas marcadas",
+              productIds.map((productId) => ({
+                productId,
+                field: "product" as const,
+                message: `${labels.get(productId)}: el destino de preparación no está activo. Un administrador puede elegir otro, o desoculta el producto desde la lista para elegir uno`,
+              })),
+              "KitchenConfigurationRequired",
+            );
           }
         }
 
@@ -394,6 +385,22 @@ export const saveProductGroup = async (
             throw error;
           }
         }
+
+        stage = "modifiers_read";
+        const sharedModifiers =
+          input.modifierIds === undefined && reference
+            ? (
+                await tx.productModifier.findMany({
+                  where: {
+                    productId: reference.id,
+                    companyId,
+                    modifier: { externalRef: null, active: true },
+                  },
+                  orderBy: { sortOrder: "asc" },
+                  select: { modifierId: true },
+                })
+              ).map((row) => row.modifierId)
+            : [];
 
         stage = "write_products";
         if (plan.deletes.length > 0)
@@ -489,20 +496,6 @@ export const saveProductGroup = async (
         stage = "modifiers";
         // Sin lista no se tocan las variantes guardadas; las nuevas y las
         // vinculadas toman la lista del producto de la ficha.
-        const sharedModifiers =
-          input.modifierIds === undefined && reference
-            ? (
-                await tx.productModifier.findMany({
-                  where: {
-                    productId: reference.id,
-                    companyId,
-                    modifier: { externalRef: null, active: true },
-                  },
-                  orderBy: { sortOrder: "asc" },
-                  select: { modifierId: true },
-                })
-              ).map((row) => row.modifierId)
-            : [];
         const linkedIds = plan.updates
           .filter(
             (variant) =>

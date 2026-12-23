@@ -1160,13 +1160,168 @@ describe("guardar un producto con variantes", () => {
       });
       expect(!res.success && res.rows?.[0]).toMatchObject({
         productId: data.variants[0].productId,
-        field: "hidden",
+        field: "product",
       });
       const after = await rowsOf(data.groupId);
       expect(after.every((r) => r.hidden)).toBe(true);
       expect(after.map((r) => r.updatedAt)).toEqual(
         before.map((r) => r.updatedAt),
       );
+    });
+
+    describe("el destino con el que termina cada variante visible se valida una vez", () => {
+      const t42 = randomUUID();
+      const cases = [
+        "nueva",
+        "vinculada",
+        "desocultada",
+        "destino cambiado",
+      ] as const;
+      for (const kind of cases) {
+        for (const active of [true, false]) {
+          test(`${kind} con destino final ${active ? "activo" : "inactivo"}`, async () => {
+            const kitchen = await db().kitchen.create({
+              data: { companyId, name: `Tabla ${randomUUID()}` },
+            });
+            const { data, result } = await created();
+            const hiddenStart = kind === "desocultada";
+            // El grupo ya está en su destino; el destino cambiado es otro.
+            const groupKitchen =
+              kind === "destino cambiado" ? null : kitchen.id;
+            await db().product.updateMany({
+              where: { groupId: data.groupId },
+              data: { kitchenId: groupKitchen, hidden: hiddenStart },
+            });
+            if (!active)
+              await db().kitchen.update({
+                where: { id: kitchen.id },
+                data: { status: "INACTIVE" },
+              });
+            const loose = kind === "vinculada" ? await looseProduct() : null;
+            const withValue = kind === "nueva" || kind === "vinculada";
+            const options = withValue
+              ? [
+                  data.options[0],
+                  {
+                    ...data.options[1],
+                    values: [
+                      ...data.options[1].values,
+                      { id: t42, name: "42" },
+                    ],
+                  },
+                ]
+              : data.options;
+            const existing = data.variants.map((v, index) => ({
+              ...v,
+              kind: "existing" as const,
+              hidden: hiddenStart ? index !== 0 : false,
+            }));
+            const extra = !withValue
+              ? []
+              : [
+                  kind === "nueva"
+                    ? variant(rojo, t42)
+                    : {
+                        kind: "existing" as const,
+                        productId: loose!,
+                        valueIds: [rojo, t42],
+                        sku: null,
+                        price: 150,
+                        purchasePrice: null,
+                        hidden: false,
+                      },
+                ];
+            const before = {
+              rows: await rowsOf(data.groupId),
+              group: await db().productGroup.findUnique({
+                where: { id: data.groupId },
+              }),
+              loose: loose
+                ? await db().product.findUnique({ where: { id: loose } })
+                : null,
+            };
+            const res = await saveProductGroup(companyId, {
+              ...data,
+              options,
+              expectedUpdatedAt: result.updatedAt.toISOString(),
+              variants: [...existing, ...extra],
+              ...(kind === "destino cambiado" ? { kitchenId: kitchen.id } : {}),
+            } as never);
+            if (active) {
+              expect(res.success).toBe(true);
+              return;
+            }
+            expect(res).toMatchObject({
+              success: false,
+              type: "KitchenConfigurationRequired",
+            });
+            expect(!res.success && res.rows?.length).toBeGreaterThan(0);
+            expect(await rowsOf(data.groupId)).toEqual(before.rows);
+            expect(
+              await db().productGroup.findUnique({
+                where: { id: data.groupId },
+              }),
+            ).toEqual(before.group);
+            if (loose)
+              expect(
+                await db().product.findUnique({ where: { id: loose } }),
+              ).toEqual(before.loose);
+          });
+        }
+      }
+    });
+
+    test("al eliminar todas las variantes guardadas y vincular, los vinculados toman el destino y los modificadores del grupo", async () => {
+      const [kitchenA, kitchenB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().kitchen.create({
+            data: { companyId, name: `Ref ${name} ${randomUUID()}` },
+          }),
+        ),
+      );
+      const modifier = await db().modifier.create({
+        data: { id: randomUUID(), companyId, name: `Ref ${randomUUID()}` },
+      });
+      const { data, result } = await created();
+      await db().product.updateMany({
+        where: { groupId: data.groupId },
+        data: { kitchenId: kitchenA.id },
+      });
+      await db().productModifier.createMany({
+        data: data.variants.map((v) => ({
+          productId: v.productId,
+          modifierId: modifier.id,
+          companyId,
+        })),
+      });
+      const linked = await Promise.all(
+        [1, 2].map(() => looseProduct({ kitchenId: kitchenB.id })),
+      );
+      const res = await saveProductGroup(companyId, {
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        options: [
+          { ...color, values: [{ id: rojo, name: "Rojo" }] },
+          { ...talla, values: options()[1].values },
+        ],
+        variants: linked.map((id, index) => ({
+          kind: "existing" as const,
+          productId: id,
+          valueIds: [rojo, index === 0 ? t40 : t41],
+          sku: null,
+          price: 150,
+          purchasePrice: null,
+          hidden: false,
+        })),
+        deletedProductIds: data.variants.map((v) => v.productId),
+      } as never);
+      expect(res.success).toBe(true);
+      for (const id of linked) {
+        expect(
+          (await db().product.findUnique({ where: { id } }))?.kitchenId,
+        ).toBe(kitchenA.id);
+        expect(await modifierIdsOf(id)).toEqual([modifier.id]);
+      }
     });
 
     test("una ficha abierta antes de ocultar el producto recibe el aviso de cambio", async () => {
