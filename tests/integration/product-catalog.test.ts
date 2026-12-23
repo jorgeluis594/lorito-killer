@@ -166,7 +166,16 @@ beforeAll(async () => {
     },
   });
 
-  // Otra empresa: nunca aparece.
+  // Otra empresa: nunca aparece. Sus «Zapato» sirven para probar el paso de búsqueda.
+  await db().product.createMany({
+    data: ["Zapato", "Zapatos A", "Zapatos B"].map((name) => ({
+      companyId: otherCompanyId,
+      name,
+      price: 1,
+      stock: 1,
+      ...base,
+    })),
+  });
   await db().product.create({
     data: {
       companyId: otherCompanyId,
@@ -301,6 +310,40 @@ describe("catálogo agrupado", () => {
 
     const none = await getCatalogEntries({ companyId, q: "%" });
     expect(none).toEqual({ success: true, data: [] });
+  });
+
+  test("el filtro sin stock se aplica también con texto en el paso de búsqueda completa", async () => {
+    // «Suelto» da resultados en el primer paso; ninguno de esos productos está en cero.
+    const res = await getCatalogEntries({
+      companyId,
+      q: "Suelto",
+      stock: "zero",
+    });
+    expect(res).toEqual({ success: true, data: [] });
+    expect(
+      await getCatalogTotal({ companyId, q: "Suelto", stock: "zero" }),
+    ).toEqual({ success: true, data: 0 });
+
+    const group = await getCatalogEntries({
+      companyId,
+      q: "Adidas",
+      stock: "zero",
+    });
+    if (!group.success) throw new Error(group.message);
+    expect(group.data.map((e) => e.kind)).toEqual(["group"]);
+  });
+
+  test("una página después del último resultado devuelve vacío y no pasa al paso siguiente", async () => {
+    // «zapato» coincide con 1 producto en el primer paso y con 3 por prefijo.
+    const params = { companyId: otherCompanyId, q: "zapato", limit: 1 };
+    const first = await getCatalogEntries({ ...params, pageNumber: 1 });
+    const second = await getCatalogEntries({ ...params, pageNumber: 2 });
+    if (!first.success) throw new Error(first.message);
+    expect(first.data).toHaveLength(1);
+    expect(second).toEqual({ success: true, data: [] });
+    expect(
+      await getCatalogTotal({ companyId: otherCompanyId, q: "zapato" }),
+    ).toEqual({ success: true, data: 1 });
   });
 
   test("filtra por categoría", async () => {

@@ -129,7 +129,7 @@ const buildSource = (
 
   return {
     cte: search.cte,
-    from: Prisma.sql`FROM "Product" p LEFT JOIN "ProductGroup" g ON g."id" = p."groupId" ${search.from}`,
+    from: Prisma.sql`FROM "Product" p LEFT JOIN "ProductGroup" g ON g."id" = p."groupId" AND g."companyId" = p."companyId" ${search.from}`,
     where: Prisma.sql`WHERE ${Prisma.join(where, " AND ")}`,
   };
 };
@@ -261,6 +261,9 @@ export const getCatalogEntries = async (
         : null;
 
       if (row && options?.success) {
+        const variants = sortVariants(options.data, members.filter(isVariant));
+        // Sin variantes visibles al cargar: no hay fila que mostrar.
+        if (variants.length === 0) continue;
         entries.push({
           kind: "group",
           group: {
@@ -270,7 +273,7 @@ export const getCatalogEntries = async (
             options: options.data,
             updatedAt: row.updatedAt,
           },
-          variants: sortVariants(options.data, members.filter(isVariant)),
+          variants,
         });
         continue;
       }

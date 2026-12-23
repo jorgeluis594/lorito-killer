@@ -26,7 +26,9 @@ const HiddenProductNameCell = ({
       <div className="flex flex-col">
         <span>{product.name}</span>
         {detail ? (
-          <span className="text-xs text-muted-foreground">{detail}</span>
+          <span className="text-xs font-normal text-muted-foreground">
+            {detail}
+          </span>
         ) : null}
       </div>
     );
@@ -111,10 +113,10 @@ export const columns: TableColumn<CatalogEntry>[] = [
         const unit = UNIT_TYPE_MAPPER[entry.variants[0].unitType];
         return (
           <div className="flex flex-col items-end gap-1">
-            <Badge variant={stock <= 0 ? "destructive" : "outline"}>
-              {stock <= 0 ? "Sin stock" : `${stock} ${unit}`}
+            <Badge variant={outOfStock === count ? "destructive" : "outline"}>
+              {outOfStock === count ? "Sin stock" : `${stock} ${unit}`}
             </Badge>
-            {stock > 0 && outOfStock > 0 && outOfStock < count ? (
+            {outOfStock > 0 && outOfStock < count ? (
               <span className="text-xs text-muted-foreground">
                 {outOfStock} sin stock
               </span>
