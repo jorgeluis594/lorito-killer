@@ -2,7 +2,11 @@ import { ProductFormStoreProvider } from "@/product/components/form/product-form
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { DataTableSkeleton } from "@/shared/components/ui/data-table";
 import React, { Suspense } from "react";
-import { getMany, GetManyParams, getTotal } from "@/product/db_repository";
+import type { GetManyParams } from "@/product/db_repository";
+import {
+  getCatalogEntries,
+  getCatalogTotal,
+} from "@/product/groups/catalog-repository";
 import { getSession } from "@/lib/auth";
 import ProductModalForm from "@/product/components/form/product-modal-form";
 import AddProductButtons from "@/product/components/add-single-product-button";
@@ -84,8 +88,8 @@ async function loadProducts(
   }
 
   const [productsResponse, productsCountResponse] = await Promise.all([
-    getMany(params),
-    getTotal({
+    getCatalogEntries(params),
+    getCatalogTotal({
       companyId,
       q,
       categoryId,
@@ -109,7 +113,7 @@ async function loadProducts(
 async function ProductCount({
   totalPromise,
 }: {
-  totalPromise: ReturnType<typeof getTotal>;
+  totalPromise: ReturnType<typeof getCatalogTotal>;
 }) {
   const totalResponse = await totalPromise;
   return totalResponse.success ? totalResponse.data : "—";
@@ -120,7 +124,7 @@ export default async function Page(props: PageProps) {
   const session = await getSession();
   if (!session.user) return <SignOutRedirection />;
 
-  const totalPromise = getTotal({ companyId: session.user.companyId });
+  const totalPromise = getCatalogTotal({ companyId: session.user.companyId });
   const productsPromise = loadProducts(session.user.companyId, searchParams);
 
   return (

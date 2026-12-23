@@ -3,7 +3,8 @@
 import { Button } from "@/shared/components/ui/button";
 import { DataTable } from "@/shared/components/ui/data-table";
 import { columns } from "@/product/components/data-table/columns";
-import { Product } from "@/product/types";
+import type { CatalogEntry } from "@/product/groups/types";
+import { summarizeVariants } from "@/product/groups/use-cases/group-summary";
 import useUpdateQueryString from "@/lib/use-update-query-string";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -15,7 +16,7 @@ interface ProductsDataTableProps {
 }
 
 export type ProductsTableResult = {
-  data: Product[];
+  data: CatalogEntry[];
   pageCount: number;
 };
 
@@ -48,7 +49,9 @@ export function ProductsDataTable({ resultPromise }: ProductsDataTableProps) {
         data={data}
         columns={columns}
         caption="Productos del catálogo"
-        getRowId={(product) => product.id!}
+        getRowId={(entry) =>
+          entry.kind === "group" ? entry.group.id : entry.product.id!
+        }
         emptyMessage={
           hasFilters ? (
             <div className="flex flex-col items-center gap-3">
@@ -73,8 +76,14 @@ export function ProductsDataTable({ resultPromise }: ProductsDataTableProps) {
             "Aún no hay productos en el catálogo. Usa Agregar para crear el primero."
           )
         }
-        getRowClassName={(product: Product) =>
-          product.hidden ? "bg-muted/20" : ""
+        getRowClassName={(entry: CatalogEntry) =>
+          (
+            entry.kind === "group"
+              ? summarizeVariants(entry.variants).hidden
+              : entry.product.hidden
+          )
+            ? "bg-muted/20"
+            : ""
         }
       />
       {pageCount > 1 ? (

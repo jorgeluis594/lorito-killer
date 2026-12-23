@@ -163,6 +163,8 @@ Orden de verificación:
 | Fecha de creación | `MAX(p."createdAt")` |
 | Desempate | La clave. Evita que una fila se repita o falte entre páginas |
 
+El orden por stock y por fecha suma solo las variantes que coincidieron con la búsqueda y los filtros; la fila muestra el total de todas. El filtro «sin stock» se aplica en los tres pasos de búsqueda, mientras que `getMany` lo ignora en los dos primeros.
+
 Las columnas salen de una lista fija, como `SQL_ORDERABLE_PRODUCT_COLUMNS`. Un `options` guardado que no pasa el esquema se registra y sus productos se devuelven sueltos: siguen siendo vendibles.
 
 ### 5.4 Ciclo de vida del grupo (repositorio y acciones)
