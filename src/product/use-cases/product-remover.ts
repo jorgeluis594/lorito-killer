@@ -24,6 +24,8 @@ export default function productRemoverCreator(
     const deleteResponse = await removeRepository(product);
 
     if (!deleteResponse.success) {
+      // Se volvió variante entre la lectura y el borrado: no es un fallo, se le dice al usuario.
+      if (deleteResponse.type === "ProductGrouped") return deleteResponse;
       log.error("delete_product_failed", { deleteResponse, product });
 
       return {

@@ -1,7 +1,7 @@
 import prisma, { basePrisma } from "@/lib/prisma";
 import { log } from "@/lib/log";
 import { Prisma } from "@prisma/client";
-import type { response } from "@/lib/types";
+import type { ErrorResponse, response } from "@/lib/types";
 import { setProductModifiers } from "@/modifier/db_repository";
 import { assertActiveKitchen, prismaToProduct } from "@/product/db_repository";
 import type { Photo } from "@/product/types";
@@ -14,7 +14,12 @@ import {
   planProductGroupSave,
   type ProductGroupState,
 } from "@/product/groups/use-cases/plan-product-group-save";
-import { sortVariants } from "@/product/groups/use-cases/variant-identity";
+import {
+  DELETION_BLOCK_MESSAGE,
+  sortVariants,
+  variantDeletionBlock,
+  variantLabel,
+} from "@/product/groups/use-cases/variant-identity";
 
 /** Un rechazo de la transacción: se deshace todo y se devuelve tal cual. */
 class GroupSaveRejected extends Error {
@@ -109,6 +114,30 @@ export type SavedProductGroup = {
   deleted: number;
 };
 
+/** Ventas y packs de unos productos, para decidir si se pueden eliminar u ocultar. */
+const salesAndPacks = async (tx: Prisma.TransactionClient, ids: string[]) => {
+  const [sold, packs] = await Promise.all([
+    tx.orderItem.groupBy({
+      by: ["productId"],
+      where: { productId: { in: ids } },
+    }),
+    tx.packageItem.findMany({
+      where: { childProductId: { in: ids } },
+      select: {
+        childProductId: true,
+        parentProduct: { select: { name: true } },
+      },
+    }),
+  ]);
+  return {
+    soldIds: new Set(sold.map((row) => row.productId)),
+    packNames: (productId: string) =>
+      packs
+        .filter((pack) => pack.childProductId === productId)
+        .map((pack) => pack.parentProduct.name),
+  };
+};
+
 /** Lee, bajo bloqueo, lo que el plan necesita. */
 const readState = async (
   tx: Prisma.TransactionClient,
@@ -116,8 +145,10 @@ const readState = async (
   input: SaveProductGroupInput,
 ): Promise<{
   state: ProductGroupState;
-  /** Variantes existentes (o el producto que se convierte), por preferencia: de la primera que sobreviva heredan las nuevas. */
+  /** Variantes existentes y, después, los productos que se convierten o vinculan en el orden de la ficha: de la primera que sobreviva heredan las nuevas y los vinculados. */
   references: { id: string; kitchenId: string | null }[];
+  /** Cada producto leído, con su destino y si hoy está oculto. */
+  known: Map<string, { kitchenId: string | null; hidden: boolean }>;
 }> => {
   const [lockedGroup] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "ProductGroup"
@@ -151,18 +182,8 @@ const readState = async (
   });
   const ids = products.map((product) => product.id);
 
-  const [sold, packs, foreign] = await Promise.all([
-    tx.orderItem.groupBy({
-      by: ["productId"],
-      where: { productId: { in: ids } },
-    }),
-    tx.packageItem.findMany({
-      where: { childProductId: { in: ids } },
-      select: {
-        childProductId: true,
-        parentProduct: { select: { name: true } },
-      },
-    }),
+  const [{ soldIds, packNames }, foreign] = await Promise.all([
+    salesAndPacks(tx, ids),
     tx.product.findMany({
       where: {
         id: {
@@ -186,7 +207,6 @@ const readState = async (
         message: "Este producto ya existe",
       })),
     });
-  const soldIds = new Set(sold.map((row) => row.productId));
 
   const skus = input.variants.flatMap((variant) =>
     variant.sku ? [variant.sku.toLowerCase()] : [],
@@ -199,19 +219,27 @@ const readState = async (
           AND NOT (id = ANY(${requested}))`
     : [];
 
-  const existing = new Set(
-    input.variants.filter((v) => v.kind === "existing").map((v) => v.productId),
-  );
+  // Las variantes guardadas primero; después, en el orden de la ficha, los
+  // productos que se convierten o vinculan: el primero es el producto de la ficha.
+  const byId = new Map(products.map((product) => [product.id, product]));
   const references = [
     ...products.filter((product) => product.groupId === input.groupId),
-    ...products.filter(
-      (product) =>
-        product.groupId !== input.groupId && existing.has(product.id),
-    ),
+    ...input.variants
+      .filter((variant) => variant.kind === "existing")
+      .flatMap((variant) => {
+        const product = byId.get(variant.productId);
+        return product && product.groupId !== input.groupId ? [product] : [];
+      }),
   ].map((product) => ({ id: product.id, kitchenId: product.kitchenId }));
 
   return {
     references,
+    known: new Map(
+      products.map((product) => [
+        product.id,
+        { kitchenId: product.kitchenId, hidden: product.hidden },
+      ]),
+    ),
     state: {
       group,
       products: products.map((product) => ({
@@ -224,9 +252,7 @@ const readState = async (
         name: product.name,
         stock: product.stock?.toNumber() ?? 0,
         hasSales: soldIds.has(product.id),
-        packageNames: packs
-          .filter((pack) => pack.childProductId === product.id)
-          .map((pack) => pack.parentProduct.name),
+        packageNames: packNames(product.id),
       })),
       skuOwners: owners.map((owner) => ({
         sku: owner.sku,
@@ -250,17 +276,19 @@ export const saveProductGroup = async (
     return await basePrisma().$transaction(
       async (tx) => {
         stage = "read_state";
-        const { state, references } = await readState(tx, companyId, input);
+        const { state, references, known } = await readState(
+          tx,
+          companyId,
+          input,
+        );
 
         stage = "plan";
         const planned = planProductGroupSave(input, state);
         if (!planned.success) throw new GroupSaveRejected(planned);
         const plan = planned.data;
-        // Una variante que se elimina en este guardado no sirve de referencia.
-        const reference =
-          references.find(
-            (candidate) => !plan.deletes.includes(candidate.id),
-          ) ?? null;
+        // El producto de la ficha: una variante guardada o, si no hay, el primero que se convierte o vincula.
+        // Aunque se elimine en este guardado, su destino y sus modificadores se leen antes de borrar.
+        const reference = references[0] ?? null;
         const previous = new Set(
           state.products
             .filter((product) => product.groupId === input.groupId)
@@ -270,23 +298,48 @@ export const saveProductGroup = async (
         stage = "kitchen";
         const kitchenId =
           input.kitchenId !== undefined ? input.kitchenId : undefined;
-        const visible = [...plan.creates, ...plan.updates].some(
-          (variant) => !variant.hidden,
-        );
-        const effectiveKitchen =
-          kitchenId !== undefined ? kitchenId : reference?.kitchenId ?? null;
-        if (visible && (kitchenId !== undefined || plan.creates.length > 0)) {
+        // Una sola regla: toda variante que queda visible y es nueva, vinculada, pasa de oculta a visible
+        // o cambia de destino valida el destino con el que termina. Una guardada que ya era visible y lo conserva, no.
+        const toValidate = new Map<string, string[]>();
+        for (const variant of [...plan.creates, ...plan.updates]) {
+          if (variant.hidden) continue;
+          const prior = known.get(variant.productId);
+          const arrives = !prior || !previous.has(variant.productId);
+          if (!arrives && !prior.hidden && kitchenId === undefined) continue;
+          const ends =
+            kitchenId !== undefined
+              ? kitchenId
+              : arrives
+                ? reference?.kitchenId ?? null
+                : prior!.kitchenId;
+          if (ends)
+            toValidate.set(ends, [
+              ...(toValidate.get(ends) ?? []),
+              variant.productId,
+            ]);
+        }
+        for (const [kitchen, productIds] of toValidate) {
           try {
-            await assertActiveKitchen(tx, companyId, effectiveKitchen);
-          } catch (error) {
-            throw new GroupSaveRejected({
-              success: false,
-              type: "KitchenConfigurationRequired",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "La cocina no está activa",
-            });
+            await assertActiveKitchen(tx, companyId, kitchen);
+          } catch {
+            const labels = new Map(
+              [...plan.creates, ...plan.updates].map((variant) => [
+                variant.productId,
+                variantLabel(plan.options, {
+                  name: variant.name,
+                  variantKey: variant.variantKey,
+                }),
+              ]),
+            );
+            throw rejectRows(
+              "Revisa las filas marcadas",
+              productIds.map((productId) => ({
+                productId,
+                field: "product" as const,
+                message: `${labels.get(productId)}: el destino de preparación no está activo. Un administrador puede elegir otro, o desoculta el producto desde la lista para elegir uno`,
+              })),
+              "KitchenConfigurationRequired",
+            );
           }
         }
 
@@ -333,6 +386,22 @@ export const saveProductGroup = async (
           }
         }
 
+        stage = "modifiers_read";
+        const sharedModifiers =
+          input.modifierIds === undefined && reference
+            ? (
+                await tx.productModifier.findMany({
+                  where: {
+                    productId: reference.id,
+                    companyId,
+                    modifier: { externalRef: null, active: true },
+                  },
+                  orderBy: { sortOrder: "asc" },
+                  select: { modifierId: true },
+                })
+              ).map((row) => row.modifierId)
+            : [];
+
         stage = "write_products";
         if (plan.deletes.length > 0)
           await tx.product.deleteMany({
@@ -366,11 +435,20 @@ export const saveProductGroup = async (
           hidden: variant.hidden,
         });
         for (const variant of plan.updates) {
+          // Un vinculado toma el destino de la ficha: el indicado o, sin indicar, el del producto de la ficha.
+          const linked = !previous.has(variant.productId);
+          const inherited =
+            linked && kitchenId === undefined
+              ? reference?.kitchenId
+                ? { kitchen: { connect: { id: reference.kitchenId } } }
+                : { kitchen: { disconnect: true } }
+              : {};
           await tx.product.update({
             where: { id: variant.productId },
             data: {
               ...fields(variant),
               ...common,
+              ...inherited,
               group: { connect: { id: input.groupId } },
             },
           });
@@ -416,28 +494,24 @@ export const saveProductGroup = async (
         }
 
         stage = "modifiers";
-        // Sin lista no se toca ningún producto existente; las variantes nuevas
-        // copian la lista común de una variante existente o del producto convertido.
-        const sharedModifiers =
-          input.modifierIds === undefined && reference
-            ? (
-                await tx.productModifier.findMany({
-                  where: {
-                    productId: reference.id,
-                    companyId,
-                    modifier: { externalRef: null, active: true },
-                  },
-                  orderBy: { sortOrder: "asc" },
-                  select: { modifierId: true },
-                })
-              ).map((row) => row.modifierId)
-            : [];
+        // Sin lista no se tocan las variantes guardadas; las nuevas y las
+        // vinculadas toman la lista del producto de la ficha.
+        const linkedIds = plan.updates
+          .filter(
+            (variant) =>
+              !previous.has(variant.productId) &&
+              variant.productId !== reference?.id,
+          )
+          .map((variant) => variant.productId);
         const assignTo =
           input.modifierIds !== undefined
             ? written
-            : sharedModifiers.length > 0
-              ? plan.creates.map((variant) => variant.productId)
-              : [];
+            : [
+                ...(sharedModifiers.length > 0
+                  ? plan.creates.map((variant) => variant.productId)
+                  : []),
+                ...(reference ? linkedIds : []),
+              ];
         for (const productId of assignTo) {
           const assigned = await setProductModifiers(
             companyId,
@@ -486,3 +560,201 @@ export const saveProductGroup = async (
     };
   }
 };
+
+/** Bloquea el grupo y sus productos, de la empresa, y los devuelve. */
+const lockGroup = async (
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  groupId: string,
+) => {
+  const [group] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "ProductGroup"
+    WHERE id = ${groupId} AND "companyId" = ${companyId} FOR UPDATE`;
+  if (!group)
+    throw new GroupSaveRejected({
+      success: false,
+      message: "Producto no encontrado",
+    });
+  await tx.$queryRaw`
+    SELECT id FROM "Product"
+    WHERE "companyId" = ${companyId} AND "groupId" = ${groupId}
+    ORDER BY id FOR UPDATE`;
+  const row = await tx.productGroup.findFirst({
+    where: { id: groupId, companyId },
+  });
+  return {
+    options: (row && readGroup(row)?.options) || null,
+    products: await tx.product.findMany({
+      where: { companyId, groupId },
+      orderBy: { createdAt: "asc" },
+    }),
+  };
+};
+
+type Locked = Awaited<ReturnType<typeof lockGroup>>["products"];
+type Options = Awaited<ReturnType<typeof lockGroup>>["options"];
+
+/** Una operación sobre todo el grupo, en una transacción, con el mismo manejo de rechazos que el guardado. */
+const lifecycle = async <T>(
+  stage: string,
+  companyId: string,
+  groupId: string,
+  run: (
+    tx: Prisma.TransactionClient,
+    products: Locked,
+    options: Options,
+  ) => Promise<T>,
+): Promise<response<T>> => {
+  const startedAt = Date.now();
+  try {
+    return await basePrisma().$transaction(
+      async (tx) => {
+        const { products, options } = await lockGroup(tx, companyId, groupId);
+        return {
+          success: true as const,
+          data: await run(tx, products, options),
+        };
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: saveTimeout(),
+        maxWait: 10_000,
+      },
+    );
+  } catch (error) {
+    if (error instanceof GroupSaveRejected) return error.rejection;
+    log.error("product_group_save_failed", {
+      companyId,
+      groupId,
+      stage,
+      durationMs: Date.now() - startedAt,
+      err: error,
+    });
+    return {
+      success: false,
+      message: "No se pudo completar la acción. Inténtalo nuevamente.",
+    };
+  }
+};
+
+const rejectRows = (
+  message: string,
+  rows: NonNullable<ErrorResponse["rows"]>,
+  type:
+    | "ProductGroupInvalid"
+    | "KitchenConfigurationRequired" = "ProductGroupInvalid",
+) =>
+  new GroupSaveRejected({
+    success: false,
+    type,
+    message,
+    rows,
+  });
+
+/**
+ * Oculta o desoculta todas las variantes. Al ocultar rechaza si una está en un
+ * pack; al desocultar valida el destino (`kitchenId` lo reemplaza en todas).
+ */
+export const setProductGroupHidden = (
+  companyId: string,
+  groupId: string,
+  hidden: boolean,
+  kitchenId?: string | null,
+): Promise<response<{ groupId: string }>> =>
+  lifecycle("hidden", companyId, groupId, async (tx, products, options) => {
+    if (hidden) {
+      const { packNames } = await salesAndPacks(
+        tx,
+        products.map((product) => product.id),
+      );
+      const rows = products.flatMap((product) => {
+        const packs = packNames(product.id);
+        return packs.length > 0
+          ? [
+              {
+                productId: product.id,
+                field: "hidden" as const,
+                message: `${variantLabel(options, product)} está en el pack ${packs.join(", ")}. Quítala del pack para ocultar el producto`,
+              },
+            ]
+          : [];
+      });
+      if (rows.length > 0)
+        throw rejectRows("No se puede ocultar el producto", rows);
+    } else {
+      try {
+        await assertActiveKitchen(
+          tx,
+          companyId,
+          kitchenId !== undefined ? kitchenId : products[0]?.kitchenId,
+        );
+      } catch (error) {
+        throw new GroupSaveRejected({
+          success: false,
+          type: "KitchenConfigurationRequired",
+          message:
+            error instanceof Error ? error.message : "La cocina no está activa",
+        });
+      }
+    }
+    await tx.product.updateMany({
+      where: { companyId, groupId },
+      data: {
+        hidden,
+        ...(kitchenId !== undefined && !hidden ? { kitchenId } : {}),
+      },
+    });
+    // Una ficha abierta antes de este cambio recibe el aviso de cambio.
+    await tx.productGroup.update({
+      where: { id: groupId },
+      data: { updatedAt: new Date() },
+    });
+    return { groupId };
+  });
+
+/** Las variantes vuelven a ser productos sueltos con su nombre completo, y el grupo se borra. */
+export const ungroupProducts = (
+  companyId: string,
+  groupId: string,
+): Promise<response<{ productIds: string[] }>> =>
+  lifecycle("ungroup", companyId, groupId, async (tx, products) => {
+    await tx.product.updateMany({
+      where: { companyId, groupId },
+      data: { groupId: null, variantKey: null },
+    });
+    await tx.productGroup.delete({ where: { id: groupId } });
+    return { productIds: products.map((product) => product.id) };
+  });
+
+/** Elimina el grupo y sus variantes si todas cumplen `variantDeletionBlock`. */
+export const deleteProductGroup = (
+  companyId: string,
+  groupId: string,
+): Promise<response<{ productIds: string[] }>> =>
+  lifecycle("delete", companyId, groupId, async (tx, products, options) => {
+    const { soldIds, packNames } = await salesAndPacks(
+      tx,
+      products.map((product) => product.id),
+    );
+    const rows = products.flatMap((product) => {
+      const block = variantDeletionBlock({
+        hasSales: soldIds.has(product.id),
+        stock: product.stock?.toNumber() ?? 0,
+        packageNames: packNames(product.id),
+      });
+      return block
+        ? [
+            {
+              productId: product.id,
+              field: "delete" as const,
+              message: `${variantLabel(options, product)} ${DELETION_BLOCK_MESSAGE[block]}`,
+            },
+          ]
+        : [];
+    });
+    if (rows.length > 0)
+      throw rejectRows("No se puede eliminar el producto", rows);
+    await tx.product.deleteMany({ where: { companyId, groupId } });
+    await tx.productGroup.delete({ where: { id: groupId } });
+    return { productIds: products.map((product) => product.id) };
+  });

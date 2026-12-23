@@ -415,6 +415,38 @@ describe("planProductGroupSave", () => {
     expect(result.type).toBe("ProductGroupInvalid");
   });
 
+  test("el rechazo de eliminar nombra la combinación aunque un valor contenga un guion", () => {
+    const { state, a, b, existing } = saved();
+    const renamed = options.map((option) =>
+      option.id === ids.color
+        ? {
+            ...option,
+            values: option.values.map((v) =>
+              v.id === ids.rojo ? { ...v, name: "Rojo - claro" } : v,
+            ),
+          }
+        : option,
+    );
+    const result = rejection(
+      planProductGroupSave(
+        input({
+          expectedUpdatedAt: updatedAt.toISOString(),
+          options: renamed,
+          variants: [existing(b, [ids.rojo, ids.v41])],
+          deletedProductIds: [a.id],
+        }),
+        {
+          ...state,
+          group: savedGroup({ options: renamed }),
+          products: [{ ...a, hasSales: true }, b],
+        },
+      ),
+    );
+    expect(result.rows?.[0].message).toBe(
+      "Rojo - claro / 40 ya tiene ventas. Puedes ocultarla",
+    );
+  });
+
   test("rechaza ocultar una variante que está en un pack", () => {
     const { state, a, b, existing } = saved();
     const result = rejection(

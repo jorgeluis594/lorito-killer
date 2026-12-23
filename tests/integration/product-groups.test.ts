@@ -14,26 +14,61 @@ const session = vi.hoisted(() => ({
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/authorization/server", () => ({
-  protectedAction:
-    (_guard: unknown, fn: (user: unknown, ...args: unknown[]) => unknown) =>
-    (...args: unknown[]) =>
-      fn(session.user, ...args),
-  protectedRoute:
-    (_guard: unknown, fn: (req: Request, user: unknown) => unknown) =>
-    (req: Request) =>
-      fn(req, session.user),
-}));
+vi.mock("@/authorization/server", async () => {
+  const { hasPermission } = await import("@/authorization/helpers");
+  const allowed = (guard: { resource: never; action: never }) =>
+    hasPermission(session.user.role as never, guard.resource, guard.action);
+  const forbidden = {
+    success: false,
+    type: "AuthorizationError",
+    message: "No tienes permiso para realizar esta accion",
+  };
+  return {
+    protectedAction:
+      (
+        guard: { resource: never; action: never },
+        fn: (user: unknown, ...args: unknown[]) => unknown,
+      ) =>
+      async (...args: unknown[]) =>
+        allowed(guard) ? fn(session.user, ...args) : forbidden,
+    protectedRoute:
+      (
+        guard: { resource: never; action: never },
+        fn: (req: Request, user: unknown) => unknown,
+      ) =>
+      async (req: Request) =>
+        allowed(guard)
+          ? fn(req, session.user)
+          : Response.json(forbidden, { status: 403 }),
+  };
+});
 
 import { DELETE, PUT } from "@/app/api/products/[id]/route";
 import { hideProduct, unhideProduct } from "@/product/actions";
-import { find, update } from "@/product/db_repository";
+import { deleteProduct, find, update } from "@/product/db_repository";
 import { SingleProductType, UNIT_UNIT_TYPE } from "@/product/types";
 import {
+  deleteProductGroupAction,
   getProductGroupAction,
   saveProductGroupAction,
+  setProductGroupHiddenAction,
+  ungroupProductsAction,
 } from "@/product/groups/actions";
-import { saveProductGroup } from "@/product/groups/db_repository";
+import {
+  saveProductGroup,
+  setProductGroupHidden,
+} from "@/product/groups/db_repository";
+import {
+  addOption,
+  buildSaveInput,
+  chooseCurrentRow,
+  createDraft,
+  linkExisting,
+  liveRows,
+  orderedRows,
+  type Edit,
+  type EditorDraft,
+} from "@/product/groups/use-cases/variant-draft";
 import { variantKey } from "@/product/groups/use-cases/variant-identity";
 
 const db = () => prisma();
@@ -83,6 +118,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db().order.deleteMany({ where: { companyId } });
+  await db().packageItem.deleteMany({
+    where: { parentProduct: { companyId } },
+  });
   await db().product.deleteMany({ where: { companyId } });
   await db().productGroup.deleteMany({ where: { companyId } });
   await db().kitchen.deleteMany({ where: { companyId } });
@@ -779,5 +817,734 @@ describe("guardar un producto con variantes", () => {
     expect(res.success).toBe(true);
     const again = await saveProductGroup(companyId, data as never);
     expect(again).toMatchObject({ success: false, type: "ProductGroupExists" });
+  });
+
+  const looseProduct = (extra: Record<string, unknown> = {}) => {
+    const id = randomUUID();
+    return db()
+      .product.create({
+        data: {
+          id,
+          companyId,
+          name: `Suelto ${id.slice(0, 6)}`,
+          price: 150,
+          stock: 2,
+          unitType: "UNIT",
+          description: "Propia",
+          ...extra,
+        },
+      })
+      .then((row) => row.id);
+  };
+  const modifierIdsOf = async (productId: string) =>
+    (await db().productModifier.findMany({ where: { productId } }))
+      .map((row) => row.modifierId)
+      .sort();
+
+  describe("vincular un producto existente", () => {
+    let linkedSku = "";
+    const linkedData = async (
+      base: Record<string, unknown>,
+      linked: string,
+      extra: Record<string, unknown> = {},
+    ) => {
+      // El vinculado se crea antes: el orden de la base no decide cuál es el producto de la ficha.
+      linkedSku = `LINK${randomUUID().replace(/-/g, "").slice(0, 8)}`;
+      const original = await looseProduct(base);
+      const data = input({
+        options: [
+          { ...color, values: [{ id: rojo, name: "Rojo" }] },
+          { ...talla, values: options()[1].values },
+        ],
+        variants: [
+          {
+            kind: "existing",
+            productId: original,
+            valueIds: [rojo, t40],
+            sku: null,
+            price: 180,
+            purchasePrice: null,
+            hidden: false,
+          },
+          {
+            kind: "existing",
+            productId: linked,
+            valueIds: [rojo, t41],
+            sku: linkedSku,
+            price: 175,
+            purchasePrice: null,
+            hidden: false,
+          },
+        ],
+        ...extra,
+      });
+      return { original, data };
+    };
+
+    test("el vinculado toma el destino y los modificadores del producto de la ficha y conserva su stock, precio y código", async () => {
+      const [kitchenA, kitchenB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().kitchen.create({
+            data: { companyId, name: `Cocina ${name} ${randomUUID()}` },
+          }),
+        ),
+      );
+      const [modA, modB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().modifier.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              name: `${name} ${randomUUID()}`,
+            },
+          }),
+        ),
+      );
+      const linked = await looseProduct({
+        kitchenId: kitchenB.id,
+        sku: `LK${randomUUID().slice(0, 6)}`,
+        stock: 2,
+        name: "Adidas F50 Club rojo 41",
+      });
+      await db().productModifier.create({
+        data: { productId: linked, modifierId: modB.id, companyId },
+      });
+      const { original, data } = await linkedData(
+        { kitchenId: kitchenA.id },
+        linked,
+      );
+      await db().productModifier.create({
+        data: { productId: original, modifierId: modA.id, companyId },
+      });
+      const category = await db().category.create({
+        data: { companyId, name: `Calzado ${randomUUID()}` },
+      });
+      // Sin destino ni lista de modificadores en la entrada.
+      const result = await saved({
+        ...data,
+        categoryIds: [category.id],
+      } as never);
+      expect(result).toMatchObject({ linked: 2 });
+      const row = await db().product.findUnique({
+        where: { id: linked },
+        include: { categories: true },
+      });
+      expect(row).toMatchObject({
+        name: "Adidas F50 Club - Rojo / 41",
+        groupId: data.groupId,
+        kitchenId: kitchenA.id,
+        description: data.description,
+        sku: linkedSku,
+      });
+      expect(Number(row?.stock)).toBe(2);
+      expect(Number(row?.price)).toBe(175);
+      expect(row?.categories.map((c) => c.id)).toEqual([category.id]);
+      expect(await modifierIdsOf(linked)).toEqual([modA.id]);
+      expect(await modifierIdsOf(original)).toEqual([modA.id]);
+    });
+
+    test("con la lista de modificadores de la ficha, el vinculado la recibe tal cual", async () => {
+      const modifier = await db().modifier.create({
+        data: { id: randomUUID(), companyId, name: `Lista ${randomUUID()}` },
+      });
+      const linked = await looseProduct();
+      const { data } = await linkedData({}, linked, {
+        modifierIds: [modifier.id],
+      });
+      await saved(data);
+      expect(await modifierIdsOf(linked)).toEqual([modifier.id]);
+    });
+
+    test("el producto de la ficha es la referencia aunque la fila vinculada vaya antes en la tabla", async () => {
+      const [kitchenA, kitchenB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().kitchen.create({
+            data: { companyId, name: `Orden ${name} ${randomUUID()}` },
+          }),
+        ),
+      );
+      const [modA, modB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().modifier.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              name: `O${name} ${randomUUID()}`,
+            },
+          }),
+        ),
+      );
+      for (const withList of [false, true]) {
+        const linked = await looseProduct({ kitchenId: kitchenB.id });
+        await db().productModifier.create({
+          data: { productId: linked, modifierId: modB.id, companyId },
+        });
+        const original = await looseProduct({ kitchenId: kitchenA.id });
+        await db().productModifier.create({
+          data: { productId: original, modifierId: modA.id, companyId },
+        });
+        const step = (edit: Edit): EditorDraft => {
+          if (!edit.success) throw new Error(edit.error.code);
+          return edit.data;
+        };
+        let draft = createDraft(
+          { sku: null, price: 180, purchasePrice: null, stock: 2 },
+          { productId: original },
+        );
+        draft = step(
+          addOption(draft, {
+            id: randomUUID(),
+            name: "Color",
+            values: [{ id: randomUUID(), name: "Rojo" }],
+          }),
+        );
+        draft = step(
+          addOption(draft, {
+            id: randomUUID(),
+            name: "Talla",
+            values: ["40", "41", "42"].map((name) => ({
+              id: randomUUID(),
+              name,
+            })),
+          }),
+        );
+        const rows = orderedRows(draft);
+        // El producto actual pasa a la última combinación y se vincula la primera.
+        draft = chooseCurrentRow(draft, rows[2].ref);
+        draft = step(
+          linkExisting(draft, rows[0].ref, {
+            id: linked,
+            price: 175,
+            purchasePrice: null,
+            stock: 1,
+            sku: null,
+          }),
+        );
+        expect(liveRows(draft)[0].productId).toBe(linked);
+        const data = buildSaveInput(draft, {
+          groupId: randomUUID(),
+          name: "Orden F50",
+          description: "Ficha",
+          categoryIds: [],
+          ...(withList ? { modifierIds: [modA.id] } : {}),
+        });
+        const result = await saved(data as never);
+        expect(result).toMatchObject({ linked: 2, created: 1 });
+        const products = await productsOf(data.groupId);
+        expect(products).toHaveLength(3);
+        for (const product of products) {
+          expect(product.kitchenId).toBe(kitchenA.id);
+          expect(product.modifiers.map((m) => m.modifierId)).toEqual([modA.id]);
+        }
+        expect(products.some((p) => p.id === original)).toBe(true);
+      }
+    });
+
+    test("rechaza vincular un producto que ya es variante, con el nombre de su producto", async () => {
+      const { data } = await linkedData({}, ids.variant);
+      const res = await saveProductGroupAction(data);
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
+      expect(!res.success && res.rows?.[0]).toMatchObject({
+        productId: ids.variant,
+        message: "Este producto ya es variante de Adidas F50 Club",
+      });
+    });
+  });
+
+  describe("ciclo de vida del producto con variantes", () => {
+    const created = async (extra: Record<string, unknown> = {}) => {
+      const data = input(extra);
+      const result = await saved(data);
+      return { data, result };
+    };
+    const rowsOf = (groupId: string) =>
+      db().product.findMany({ where: { groupId } });
+    const pack = async (childId: string) => {
+      const parent = await looseProduct({ name: `Pack ${randomUUID()}` });
+      await db().packageItem.create({
+        data: { parentProductId: parent, childProductId: childId, quantity: 1 },
+      });
+      return parent;
+    };
+
+    test("ocultar el producto oculta todas las variantes y desocultar las muestra todas, también las ocultas una por una", async () => {
+      const { data } = await created();
+      await db().product.update({
+        where: { id: data.variants[0].productId },
+        data: { hidden: true },
+      });
+      expect(await setProductGroupHiddenAction(data.groupId, true)).toEqual({
+        success: true,
+        data: { groupId: data.groupId },
+      });
+      expect((await rowsOf(data.groupId)).every((r) => r.hidden)).toBe(true);
+      await setProductGroupHiddenAction(data.groupId, false);
+      expect((await rowsOf(data.groupId)).every((r) => !r.hidden)).toBe(true);
+    });
+
+    test("no oculta el producto si una variante está en un pack y dice cuál", async () => {
+      const { data } = await created();
+      const parent = await pack(data.variants[1].productId);
+      const res = await setProductGroupHiddenAction(data.groupId, true);
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
+      expect(!res.success && res.rows?.[0]).toMatchObject({
+        productId: data.variants[1].productId,
+        field: "hidden",
+      });
+      expect((await rowsOf(data.groupId)).some((r) => r.hidden)).toBe(false);
+      await db().packageItem.deleteMany({ where: { parentProductId: parent } });
+    });
+
+    test("desocultar valida el destino y acepta uno nuevo", async () => {
+      const kitchen = await db().kitchen.create({
+        data: { companyId, name: `Cocina ${randomUUID()}` },
+      });
+      const { data } = await created();
+      await db().product.updateMany({
+        where: { groupId: data.groupId },
+        data: { kitchenId: kitchen.id },
+      });
+      await setProductGroupHiddenAction(data.groupId, true);
+      await db().kitchen.update({
+        where: { id: kitchen.id },
+        data: { status: "INACTIVE" },
+      });
+      const blocked = await setProductGroupHiddenAction(data.groupId, false);
+      expect(blocked).toMatchObject({
+        success: false,
+        type: "KitchenConfigurationRequired",
+      });
+      expect((await rowsOf(data.groupId)).every((r) => r.hidden)).toBe(true);
+      const free = await setProductGroupHidden(
+        companyId,
+        data.groupId,
+        false,
+        null,
+      );
+      expect(free.success).toBe(true);
+      expect((await rowsOf(data.groupId)).every((r) => !r.hidden)).toBe(true);
+    });
+
+    test("desocultar una variante con su destino desactivado se rechaza y no escribe nada", async () => {
+      const kitchen = await db().kitchen.create({
+        data: { companyId, name: `Cocina ${randomUUID()}` },
+      });
+      const { data, result } = await created();
+      await db().product.updateMany({
+        where: { groupId: data.groupId },
+        data: { kitchenId: kitchen.id, hidden: true },
+      });
+      await db().kitchen.update({
+        where: { id: kitchen.id },
+        data: { status: "INACTIVE" },
+      });
+      const before = await rowsOf(data.groupId);
+      const res = await saveProductGroupAction({
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        variants: data.variants.map((v, index) => ({
+          ...v,
+          kind: "existing" as const,
+          hidden: index !== 0,
+        })),
+      });
+      expect(res).toMatchObject({
+        success: false,
+        type: "KitchenConfigurationRequired",
+      });
+      expect(!res.success && res.rows?.[0]).toMatchObject({
+        productId: data.variants[0].productId,
+        field: "product",
+      });
+      const after = await rowsOf(data.groupId);
+      expect(after.every((r) => r.hidden)).toBe(true);
+      expect(after.map((r) => r.updatedAt)).toEqual(
+        before.map((r) => r.updatedAt),
+      );
+    });
+
+    describe("el destino con el que termina cada variante visible se valida una vez", () => {
+      const t42 = randomUUID();
+      const cases = [
+        "nueva",
+        "vinculada",
+        "desocultada",
+        "destino cambiado",
+      ] as const;
+      for (const kind of cases) {
+        for (const active of [true, false]) {
+          test(`${kind} con destino final ${active ? "activo" : "inactivo"}`, async () => {
+            const kitchen = await db().kitchen.create({
+              data: { companyId, name: `Tabla ${randomUUID()}` },
+            });
+            const { data, result } = await created();
+            const hiddenStart = kind === "desocultada";
+            // El grupo ya está en su destino; el destino cambiado es otro.
+            const groupKitchen =
+              kind === "destino cambiado" ? null : kitchen.id;
+            await db().product.updateMany({
+              where: { groupId: data.groupId },
+              data: { kitchenId: groupKitchen, hidden: hiddenStart },
+            });
+            if (!active)
+              await db().kitchen.update({
+                where: { id: kitchen.id },
+                data: { status: "INACTIVE" },
+              });
+            const loose = kind === "vinculada" ? await looseProduct() : null;
+            const withValue = kind === "nueva" || kind === "vinculada";
+            const options = withValue
+              ? [
+                  data.options[0],
+                  {
+                    ...data.options[1],
+                    values: [
+                      ...data.options[1].values,
+                      { id: t42, name: "42" },
+                    ],
+                  },
+                ]
+              : data.options;
+            const existing = data.variants.map((v, index) => ({
+              ...v,
+              kind: "existing" as const,
+              hidden: hiddenStart ? index !== 0 : false,
+            }));
+            const extra = !withValue
+              ? []
+              : [
+                  kind === "nueva"
+                    ? variant(rojo, t42)
+                    : {
+                        kind: "existing" as const,
+                        productId: loose!,
+                        valueIds: [rojo, t42],
+                        sku: null,
+                        price: 150,
+                        purchasePrice: null,
+                        hidden: false,
+                      },
+                ];
+            const before = {
+              rows: await rowsOf(data.groupId),
+              group: await db().productGroup.findUnique({
+                where: { id: data.groupId },
+              }),
+              loose: loose
+                ? await db().product.findUnique({ where: { id: loose } })
+                : null,
+            };
+            const res = await saveProductGroup(companyId, {
+              ...data,
+              options,
+              expectedUpdatedAt: result.updatedAt.toISOString(),
+              variants: [...existing, ...extra],
+              ...(kind === "destino cambiado" ? { kitchenId: kitchen.id } : {}),
+            } as never);
+            if (active) {
+              expect(res.success).toBe(true);
+              return;
+            }
+            expect(res).toMatchObject({
+              success: false,
+              type: "KitchenConfigurationRequired",
+            });
+            expect(!res.success && res.rows?.length).toBeGreaterThan(0);
+            expect(await rowsOf(data.groupId)).toEqual(before.rows);
+            expect(
+              await db().productGroup.findUnique({
+                where: { id: data.groupId },
+              }),
+            ).toEqual(before.group);
+            if (loose)
+              expect(
+                await db().product.findUnique({ where: { id: loose } }),
+              ).toEqual(before.loose);
+          });
+        }
+      }
+    });
+
+    test("al eliminar todas las variantes guardadas y vincular, los vinculados toman el destino y los modificadores del grupo", async () => {
+      const [kitchenA, kitchenB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().kitchen.create({
+            data: { companyId, name: `Ref ${name} ${randomUUID()}` },
+          }),
+        ),
+      );
+      const modifier = await db().modifier.create({
+        data: { id: randomUUID(), companyId, name: `Ref ${randomUUID()}` },
+      });
+      const { data, result } = await created();
+      await db().product.updateMany({
+        where: { groupId: data.groupId },
+        data: { kitchenId: kitchenA.id },
+      });
+      await db().productModifier.createMany({
+        data: data.variants.map((v) => ({
+          productId: v.productId,
+          modifierId: modifier.id,
+          companyId,
+        })),
+      });
+      const linked = await Promise.all(
+        [1, 2].map(() => looseProduct({ kitchenId: kitchenB.id })),
+      );
+      const res = await saveProductGroup(companyId, {
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        options: [
+          { ...color, values: [{ id: rojo, name: "Rojo" }] },
+          { ...talla, values: options()[1].values },
+        ],
+        variants: linked.map((id, index) => ({
+          kind: "existing" as const,
+          productId: id,
+          valueIds: [rojo, index === 0 ? t40 : t41],
+          sku: null,
+          price: 150,
+          purchasePrice: null,
+          hidden: false,
+        })),
+        deletedProductIds: data.variants.map((v) => v.productId),
+      } as never);
+      expect(res.success).toBe(true);
+      for (const id of linked) {
+        expect(
+          (await db().product.findUnique({ where: { id } }))?.kitchenId,
+        ).toBe(kitchenA.id);
+        expect(await modifierIdsOf(id)).toEqual([modifier.id]);
+      }
+    });
+
+    test("una ficha abierta antes de ocultar el producto recibe el aviso de cambio", async () => {
+      const { data, result } = await created();
+      await setProductGroupHiddenAction(data.groupId, true);
+      const stale = await saveProductGroupAction({
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        variants: data.variants.map((v) => ({
+          ...v,
+          kind: "existing" as const,
+        })),
+      });
+      expect(stale).toMatchObject({
+        success: false,
+        type: "ProductGroupChanged",
+      });
+    });
+
+    test("separar las variantes conserva nombre, stock, código y ventas", async () => {
+      const data = input({
+        variants: [
+          variant(rojo, t40, {
+            initialStock: 3,
+            sku: `SEP${randomUUID().slice(0, 6)}`,
+          }),
+          variant(rojo, t41, { initialStock: 1 }),
+          variant(negro, t40),
+          variant(negro, t41),
+        ],
+      });
+      await saved(data);
+      await sell(data.variants[0].productId);
+      const before = await rowsOf(data.groupId);
+      const res = await ungroupProductsAction(data.groupId);
+      expect(res).toMatchObject({ success: true });
+      const after = await db().product.findMany({
+        where: { id: { in: before.map((r) => r.id) } },
+      });
+      expect(after).toHaveLength(4);
+      for (const row of after) {
+        const old = before.find((r) => r.id === row.id)!;
+        expect(row).toMatchObject({
+          groupId: null,
+          variantKey: null,
+          name: old.name,
+          sku: old.sku,
+        });
+        expect(Number(row.stock)).toBe(Number(old.stock));
+      }
+      expect(
+        await db().orderItem.count({
+          where: { productId: data.variants[0].productId },
+        }),
+      ).toBe(1);
+      expect(
+        await db().productGroup.findUnique({ where: { id: data.groupId } }),
+      ).toBeNull();
+    });
+
+    test("no separa ni elimina un producto de otra empresa ni uno que no existe", async () => {
+      const { data } = await created();
+      const previous = session.user.companyId;
+      session.user.companyId = randomUUID();
+      try {
+        expect((await ungroupProductsAction(data.groupId)).success).toBe(false);
+        expect((await deleteProductGroupAction(data.groupId)).success).toBe(
+          false,
+        );
+        expect(
+          (await setProductGroupHiddenAction(data.groupId, true)).success,
+        ).toBe(false);
+      } finally {
+        session.user.companyId = previous;
+      }
+      expect(await rowsOf(data.groupId)).toHaveLength(4);
+      expect((await ungroupProductsAction(randomUUID())).success).toBe(false);
+    });
+
+    test("elimina el producto y todas sus variantes cuando ninguna lo impide", async () => {
+      const { data } = await created();
+      const res = await deleteProductGroupAction(data.groupId);
+      expect(res.success).toBe(true);
+      expect(await rowsOf(data.groupId)).toHaveLength(0);
+      expect(
+        await db().productGroup.findUnique({ where: { id: data.groupId } }),
+      ).toBeNull();
+    });
+
+    test("no elimina el producto si una variante tiene ventas, stock o está en un pack, y dice cuáles", async () => {
+      const data = input({
+        variants: [
+          variant(rojo, t40),
+          variant(rojo, t41, { initialStock: 2 }),
+          variant(negro, t40),
+          variant(negro, t41),
+        ],
+      });
+      await saved(data);
+      await sell(data.variants[0].productId);
+      await pack(data.variants[2].productId);
+      const res = await deleteProductGroupAction(data.groupId);
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
+      const rows = (!res.success && res.rows) || [];
+      expect(rows.map((r) => [r.productId, r.field]).sort()).toEqual(
+        [
+          [data.variants[0].productId, "delete"],
+          [data.variants[1].productId, "delete"],
+          [data.variants[2].productId, "delete"],
+        ].sort(),
+      );
+      expect(
+        rows.find((r) => r.productId === data.variants[0].productId)?.message,
+      ).toBe("Rojo / 40 ya tiene ventas. Puedes ocultarla");
+      expect(await rowsOf(data.groupId)).toHaveLength(4);
+    });
+
+    test("quitar un valor guardado elimina sus variantes cuando cada una se puede eliminar", async () => {
+      const { data, result } = await created();
+      const keep = data.variants.filter((v) => v.valueIds[0] === rojo);
+      const drop = data.variants.filter((v) => v.valueIds[0] === negro);
+      const res = await saveProductGroupAction({
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        options: [
+          { ...color, values: [{ id: rojo, name: "Rojo" }] },
+          data.options[1],
+        ],
+        variants: keep.map((v) => ({ ...v, kind: "existing" as const })),
+        deletedProductIds: drop.map((v) => v.productId),
+      });
+      expect(res).toMatchObject({ success: true, data: { deleted: 2 } });
+      const group = await findProductGroupOptions(data.groupId);
+      expect(group[0].values.map((v: { name: string }) => v.name)).toEqual([
+        "Rojo",
+      ]);
+    });
+
+    test("quitar un valor guardado con una variante vendida rechaza todo y marca la fila", async () => {
+      const { data, result } = await created();
+      await sell(data.variants[2].productId);
+      const keep = data.variants.filter((v) => v.valueIds[0] === rojo);
+      const drop = data.variants.filter((v) => v.valueIds[0] === negro);
+      const res = await saveProductGroupAction({
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        options: [
+          { ...color, values: [{ id: rojo, name: "Rojo" }] },
+          data.options[1],
+        ],
+        variants: keep.map((v) => ({ ...v, kind: "existing" as const })),
+        deletedProductIds: drop.map((v) => v.productId),
+      });
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
+      expect(!res.success && res.rows).toEqual([
+        {
+          productId: data.variants[2].productId,
+          field: "delete",
+          message: "Negro / 40 ya tiene ventas. Puedes ocultarla",
+        },
+      ]);
+      expect(await rowsOf(data.groupId)).toHaveLength(4);
+    });
+
+    test("un cajero separa, oculta y elimina; un vendedor no", async () => {
+      const [a, b, c] = await Promise.all([created(), created(), created()]);
+      session.user.role = "CASHIER";
+      try {
+        expect(
+          (await setProductGroupHiddenAction(a.data.groupId, true)).success,
+        ).toBe(true);
+        expect((await ungroupProductsAction(b.data.groupId)).success).toBe(
+          true,
+        );
+        expect((await deleteProductGroupAction(c.data.groupId)).success).toBe(
+          true,
+        );
+        session.user.role = "SELLER";
+        for (const run of [
+          () => setProductGroupHiddenAction(a.data.groupId, false),
+          () => ungroupProductsAction(a.data.groupId),
+          () => deleteProductGroupAction(a.data.groupId),
+        ])
+          expect(await run()).toMatchObject({
+            success: false,
+            type: "AuthorizationError",
+          });
+      } finally {
+        session.user.role = "ADMIN";
+      }
+    });
+  });
+});
+
+const findProductGroupOptions = async (groupId: string) =>
+  (await db().productGroup.findUniqueOrThrow({ where: { id: groupId } }))
+    .options as { values: { name: string }[] }[];
+
+describe("eliminar un producto suelto", () => {
+  test("no elimina una variante ni un producto de otra empresa", async () => {
+    const before = await db().product.findUnique({
+      where: { id: ids.variant },
+    });
+    const grouped = await find(ids.variant, companyId);
+    if (!grouped.success) throw new Error(grouped.message);
+    expect((await deleteProduct(grouped.data)).success).toBe(false);
+    expect(
+      await db().product.findUnique({ where: { id: ids.variant } }),
+    ).toEqual(before);
+
+    const loose = await find(ids.gorra, companyId);
+    if (!loose.success) throw new Error(loose.message);
+    expect(
+      (await deleteProduct({ ...loose.data, companyId: randomUUID() })).success,
+    ).toBe(false);
+    expect(
+      await db().product.findUnique({ where: { id: ids.gorra } }),
+    ).not.toBeNull();
   });
 });

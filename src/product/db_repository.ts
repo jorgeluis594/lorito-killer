@@ -529,9 +529,7 @@ const createWithModifiers = async (
   }
 };
 
-export const create = async (
-  input: Product,
-): Promise<response<Product>> => {
+export const create = async (input: Product): Promise<response<Product>> => {
   // `modifierIds` no es columna: se aparta antes de escribir el producto.
   const { modifierIds, ...product } = input;
   let response: response<Product>;
@@ -849,7 +847,8 @@ export const update = async (input: Product): Promise<response<Product>> => {
       success: false,
       message:
         error instanceof Error ? error.message : "Error interno del servidor",
-      ...(state.reactivating && error instanceof KitchenConfigurationRequiredError
+      ...(state.reactivating &&
+      error instanceof KitchenConfigurationRequiredError
         ? { type: "KitchenConfigurationRequired" as const }
         : {}),
     };
@@ -1317,9 +1316,16 @@ export const deleteProduct = async (
   product: Product,
 ): Promise<response<Product>> => {
   try {
-    const deletedProduct = await prisma().product.delete({
-      where: { id: product.id },
+    // La condición va en el borrado: una variante nunca se elimina como producto suelto.
+    const { count } = await prisma().product.deleteMany({
+      where: { id: product.id, companyId: product.companyId, groupId: null },
     });
+    if (count === 0)
+      return {
+        success: false,
+        type: "ProductGrouped",
+        message: "Este producto ahora es una variante. Recarga la lista",
+      };
     return { success: true, data: product };
   } catch (error: any) {
     return { success: false, message: error.message };
