@@ -60,7 +60,9 @@ export const bufferFromOption = (option: EditorOption): OptionBuffer => ({
   isNew: false,
   name: option.name,
   valueForExistingVariants: option.valueForExistingVariants,
-  values: option.values.map((value) => ({ id: value.id, text: value.name })),
+  values: option.values
+    .filter((value) => !value.marked)
+    .map((value) => ({ id: value.id, text: value.name })),
 });
 
 const trimmed = (text: string) => text.trim();

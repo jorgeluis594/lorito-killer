@@ -12,6 +12,7 @@ import {
   liveRows,
   moveValue,
   orderedRows,
+  removalBlock,
   removeOption,
   removeRow,
   removeValue,
@@ -25,6 +26,7 @@ import {
   variantCounter,
   type Edit,
   type EditorDraft,
+  type GroupMeta,
 } from "@/product/groups/use-cases/variant-draft";
 import { variantKey } from "@/product/groups/use-cases/variant-identity";
 import type { ProductGroup, ProductVariant } from "@/product/groups/types";
@@ -194,7 +196,7 @@ describe("borrador de variantes", () => {
     expect(addCombination(draft, list[0].combination).success).toBe(false);
   });
 
-  test("con 30 × 30 × 30 valores el contador usa aritmética y la lista sin crear se pagina", () => {
+  test("con 30 × 30 valores el contador usa aritmética sin materializar las filas", () => {
     const names = (prefix: string) =>
       values(...Array.from({ length: 30 }, (_, i) => `${prefix}${i}`));
     let draft = ok(
@@ -207,6 +209,7 @@ describe("borrador de variantes", () => {
       name: "b1",
     });
     expect(limit.success).toBe(true);
+    expect(variantCounter(ok(limit)).count).toBe(60);
     expect(uncreatedCombinations(draft)).toHaveLength(0);
   });
 
@@ -366,4 +369,183 @@ describe("borrador de variantes", () => {
         "El código solo puede contener letras, números y guion bajo",
     });
   });
+});
+
+const meta: GroupMeta = {
+  groupId: id(),
+  name: "Zapatilla",
+  description: "",
+  categoryIds: [],
+};
+const convertedId = id();
+const converting = () =>
+  withOptions(createDraft(base, { productId: convertedId }));
+const currentValue = (draft: EditorDraft, optionIndex: number) => {
+  const row = draft.rows.find((r) => r.productId === convertedId)!;
+  const option = draft.options[optionIndex];
+  return option.values.find((v) => v.id === row.combination[option.id])!;
+};
+
+describe("quitar lo que sostiene al producto o a las variantes guardadas", () => {
+  test("al convertir no se puede quitar el valor de la fila «Este producto»", () => {
+    const draft = converting();
+    for (const index of [0, 1]) {
+      const value = currentValue(draft, index);
+      expect(removalBlock(draft, value.id)).toBe("current");
+      const edit = removeValue(draft, value.id);
+      expect(edit.success).toBe(false);
+    }
+    expect(
+      buildSaveInput(draft, meta).variants.filter(
+        (v) => v.productId === convertedId,
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("tras elegir otra combinación el valor anterior ya se puede quitar y el producto sigue", () => {
+    let draft = converting();
+    const old = currentValue(draft, 0);
+    draft = chooseCurrentRow(draft, orderedRows(draft)[5].ref);
+    draft = ok(removeValue(draft, old.id));
+    expect(
+      buildSaveInput(draft, meta).variants.some(
+        (v) => v.productId === convertedId,
+      ),
+    ).toBe(true);
+  });
+
+  test("la fila del producto actual no se quita con su botón", () => {
+    const draft = converting();
+    const row = draft.rows.find((r) => r.productId === convertedId)!;
+    expect(removeRow(draft, row.ref).success).toBe(false);
+  });
+
+  test("quitar una opción al convertir conserva la fila del producto", () => {
+    const start = converting();
+    const draft = ok(removeOption(start, start.options[0].id));
+    expect(
+      buildSaveInput(draft, meta).variants.some(
+        (v) => v.productId === convertedId,
+      ),
+    ).toBe(true);
+  });
+
+  test("el valor que toman las variantes guardadas no se puede quitar", () => {
+    const [rojo, negro] = values("Rojo", "Negro");
+    const group: ProductGroup = {
+      id: id(),
+      companyId: "c",
+      name: "Adidas",
+      updatedAt: new Date(),
+      options: [{ id: id(), name: "Color", values: [rojo, negro] }],
+    };
+    const variants = [rojo, negro].map(
+      (color) =>
+        ({
+          id: id(),
+          name: "x",
+          price: 1,
+          purchasePrice: 0,
+          stock: 1,
+          hidden: false,
+          variantKey: variantKey([color.id]),
+          groupId: group.id,
+        }) as unknown as ProductVariant,
+    );
+    let draft = draftFromGroup(group, variants);
+    draft = ok(
+      addOption(draft, { id: id(), name: "Marca", values: values("A", "B") }),
+    );
+    const option = draft.options[draft.options.length - 1];
+    const kept = option.values[0];
+    draft = ok(setValueForExistingVariants(draft, option.id, kept.id));
+    expect(removalBlock(draft, kept.id)).toBe("existing");
+    expect(removeValue(draft, kept.id).success).toBe(false);
+    expect(removalBlock(draft, option.values[1].id)).toBeNull();
+  });
+});
+
+describe("al crear, la cantidad y el código escritos pasan a la primera fila viva", () => {
+  const initial = (draft: EditorDraft) => {
+    const live = liveRows(draft);
+    return {
+      stock: live.reduce((sum, row) => sum + row.stock, 0),
+      skus: live.filter((row) => row.sku).length,
+    };
+  };
+  test("al quitar su valor", () => {
+    let draft = withOptions();
+    const first = orderedRows(draft)[0];
+    const color = draft.options[0];
+    draft = ok(removeValue(draft, first.combination[color.id]));
+    const survivor = liveRows(draft)[0];
+    expect(initial(draft)).toEqual({ stock: 3, skus: 1 });
+    expect(survivor.sku).toBe("F50R40");
+  });
+  test("al quitar la fila con su botón", () => {
+    let draft = withOptions();
+    draft = ok(removeRow(draft, orderedRows(draft)[0].ref));
+    expect(initial(draft)).toEqual({ stock: 3, skus: 1 });
+  });
+  test("si la primera sobreviviente ya tiene lo suyo no se pisa", () => {
+    let draft = withOptions();
+    const [a, b] = orderedRows(draft);
+    draft = setRow(draft, b.ref, { stock: 7, sku: "OTRO" });
+    draft = ok(removeRow(draft, a.ref));
+    const survivor = liveRows(draft).find((r) => r.ref === b.ref)!;
+    expect(survivor).toMatchObject({ stock: 7, sku: "OTRO" });
+  });
+  test("al quitar la opción entera lo escrito se conserva", () => {
+    let draft = withOptions();
+    draft = ok(removeOption(draft, draft.options[1].id));
+    expect(initial(draft)).toEqual({ stock: 3, skus: 1 });
+  });
+});
+
+describe("recorrido: agregar, renombrar, reordenar y quitar valores", () => {
+  const check = (draft: EditorDraft) => {
+    const input = buildSaveInput(draft, meta);
+    const ids = input.variants.map((v) => v.productId);
+    expect(new Set(ids).size).toBe(ids.length);
+    if (draft.current)
+      expect(ids.filter((x) => x === convertedId)).toHaveLength(1);
+    const valueIds = new Set(
+      input.options.flatMap((o) => o.values.map((v) => v.id)),
+    );
+    for (const variant of input.variants) {
+      expect(variant.valueIds).toHaveLength(input.options.length);
+      for (const valueId of variant.valueIds)
+        expect(valueIds.has(valueId)).toBe(true);
+    }
+    return input;
+  };
+  for (const convert of [false, true]) {
+    test(convert ? "convirtiendo" : "creando", () => {
+      let draft = withOptions(
+        createDraft(base, convert ? { productId: convertedId } : null),
+      );
+      check(draft);
+      const [color, size] = draft.options;
+      draft = ok(addValue(draft, size.id, { id: id(), name: "43" }));
+      check(draft);
+      draft = renameValue(draft, size.values[0].id, "39");
+      check(draft);
+      draft = moveValue(draft, size.id, size.values[2].id, 0);
+      check(draft);
+      for (const option of [color, size]) {
+        for (const value of draft.options.find((o) => o.id === option.id)!
+          .values) {
+          const live = draft.options
+            .find((o) => o.id === option.id)!
+            .values.filter((v) => !v.marked);
+          if (live.length > 1 && !value.marked) {
+            const edit = removeValue(draft, value.id);
+            if (edit.success) draft = edit.data;
+          }
+          check(draft);
+        }
+      }
+      expect(liveRows(draft).length).toBeGreaterThan(0);
+    });
+  }
 });

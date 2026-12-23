@@ -201,3 +201,57 @@ test("quitar un valor aplicado y sin guardar lo saca de la opción y de las vari
     liveRows(applied.data).map((row) => rowLabel(applied.data, row)),
   ).toEqual(["Rojo"]);
 });
+
+describe("reabrir una opción tras quitar un valor", () => {
+  const removeAndReopen = () => {
+    const draft = withOption(createDraft(base), "Talla", ["S", "M", "L"]);
+    const option = draft.options[0];
+    const edited = applyOptionBuffer(draft, {
+      ...bufferFromOption(option),
+      values: bufferFromOption(option).values.filter((v) => v.text !== "M"),
+    });
+    if (!edited.success) throw new Error(edited.error.code);
+    return edited.data;
+  };
+
+  test("el valor quitado no vuelve como fantasma", () => {
+    const draft = removeAndReopen();
+    expect(
+      bufferFromOption(draft.options[0]).values.map((v) => v.text),
+    ).toEqual(["S", "L"]);
+  });
+
+  test("volver a escribirlo lo agrega como valor nuevo", () => {
+    const draft = removeAndReopen();
+    const reopened = bufferFromOption(draft.options[0]);
+    const retyped = applyOptionBuffer(draft, {
+      ...reopened,
+      values: [...reopened.values, { id: id(), text: "M" }],
+    });
+    expect(retyped.success).toBe(true);
+    if (!retyped.success) return;
+    expect(
+      retyped.data.options[0].values
+        .filter((v) => !v.marked)
+        .map((v) => v.name),
+    ).toEqual(["S", "L", "M"]);
+  });
+
+  test("renombrar tras reabrir cambia el valor sin duplicarlo", () => {
+    const draft = removeAndReopen();
+    const reopened = bufferFromOption(draft.options[0]);
+    const renamed = applyOptionBuffer(draft, {
+      ...reopened,
+      values: reopened.values.map((v) =>
+        v.text === "L" ? { ...v, text: "XL" } : v,
+      ),
+    });
+    expect(renamed.success).toBe(true);
+    if (!renamed.success) return;
+    expect(
+      renamed.data.options[0].values
+        .filter((v) => !v.marked)
+        .map((v) => v.name),
+    ).toEqual(["S", "XL"]);
+  });
+});

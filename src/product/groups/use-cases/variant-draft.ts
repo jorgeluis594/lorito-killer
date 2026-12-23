@@ -59,6 +59,8 @@ export type EditorDraft = Readonly<{
   saved: boolean;
   /** El producto suelto que se convierte: su fila conserva id, stock y ventas. */
   current: Readonly<{ productId: string }> | null;
+  /** Al crear: la fila que tomó la cantidad y el código escritos en la ficha. */
+  firstRef: string | null;
   base: EditorBase;
   options: readonly EditorOption[];
   rows: readonly EditorRow[];
@@ -79,6 +81,7 @@ export type EditFailureReason =
   | "VALUE_FOR_EXISTING_VARIANTS"
   | "SAVED_VARIANT"
   | "SAVED_OPTION"
+  | "CURRENT_PRODUCT"
   | "NOT_LINKABLE";
 export type EditFailure = Readonly<{
   code: EditFailureReason;
@@ -140,7 +143,15 @@ export function createDraft(
   base: EditorBase,
   current: { productId: string } | null = null,
 ): EditorDraft {
-  return { saved: false, current, base, options: [], rows: [], nextRef: 1 };
+  return {
+    saved: false,
+    current,
+    firstRef: null,
+    base,
+    options: [],
+    rows: [],
+    nextRef: 1,
+  };
 }
 
 export function draftFromGroup(
@@ -157,6 +168,7 @@ export function draftFromGroup(
   return {
     saved: true,
     current: null,
+    firstRef: null,
     base: { ...original(first), stock: 0 },
     options: group.options.map((option) => ({
       id: option.id,
@@ -409,7 +421,11 @@ export function addOption(
           : {}),
       };
     });
-    return done(withRows(next, rows, rows.length));
+    return done(
+      withRows(next, rows, rows.length, {
+        firstRef: draft.current ? null : rows[0].ref,
+      }),
+    );
   }
   const gained = draft.rows.map((row) => ({
     ...row,
@@ -748,14 +764,67 @@ export function removeRow(draft: EditorDraft, ref: string): Edit {
   const row = draft.rows.find((candidate) => candidate.ref === ref);
   if (!row) return fail("ROW_NOT_FOUND");
   if (row.saved) return fail("SAVED_VARIANT");
+  if (row.productId === draft.current?.productId)
+    return fail("CURRENT_PRODUCT");
   return done(
-    mapRows(
-      draft,
-      (candidate) => ({ ...candidate, marked: true }),
-      new Set([ref]),
+    carryFirst(
+      mapRows(
+        draft,
+        (candidate) => ({ ...candidate, marked: true }),
+        new Set([ref]),
+      ),
     ),
   );
 }
+
+/**
+ * Al crear, si se quita la fila que tomó la cantidad y el código escritos, pasan
+ * a la primera fila que queda, salvo lo que ya se escribió en ella.
+ */
+function carryFirst(draft: EditorDraft): EditorDraft {
+  const from = draft.rows.find((row) => row.ref === draft.firstRef);
+  const to = liveRows(draft)[0];
+  if (!from || !to || removalOf(draft, from) === null) return draft;
+  return {
+    ...mapRows(draft, (row) =>
+      row === to
+        ? {
+            ...row,
+            sku: row.sku ?? from.sku,
+            stock: row.stock === 0 ? from.stock : row.stock,
+          }
+        : row === from
+          ? { ...row, sku: null, stock: 0 }
+          : row,
+    ),
+    firstRef: to.ref,
+  };
+}
+
+/** Por qué un valor no se puede quitar, o `null` si se puede. */
+export function removalBlock(
+  draft: EditorDraft,
+  valueId: string,
+): "saved" | "current" | "existing" | null {
+  const option = draft.options.find((candidate) =>
+    candidate.values.some((value) => value.id === valueId),
+  );
+  if (!option) return null;
+  if (option.values.find((value) => value.id === valueId)?.saved)
+    return "saved";
+  if (
+    draft.rows.some(
+      (row) =>
+        row.productId === draft.current?.productId &&
+        row.combination[option.id] === valueId,
+    )
+  )
+    return "current";
+  if (draft.saved && !option.saved && keptValueId(option) === valueId)
+    return "existing";
+  return null;
+}
+
 const markValue = (
   draft: EditorDraft,
   valueId: string,
@@ -770,25 +839,36 @@ const markValue = (
   })),
 });
 
-/** Solo un valor sin guardar: quitar uno guardado queda fuera de esta versión. */
+/** Solo un valor sin guardar y que no sea el del producto que se convierte. */
 export function removeValue(draft: EditorDraft, valueId: string): Edit {
   const option = draft.options.find((candidate) =>
     candidate.values.some((value) => value.id === valueId),
   );
   if (!option) return fail("VALUE_NOT_FOUND");
-  if (option.values.find((value) => value.id === valueId)?.saved)
-    return fail("SAVED_VARIANT");
-  if (draft.saved && !option.saved && keptValueId(option) === valueId)
-    return fail("VALUE_FOR_EXISTING_VARIANTS");
-  return done(markValue(draft, valueId, true));
+  const block = removalBlock(draft, valueId);
+  if (block === "saved") return fail("SAVED_VARIANT");
+  if (block === "current") return fail("CURRENT_PRODUCT");
+  if (block === "existing") return fail("VALUE_FOR_EXISTING_VARIANTS");
+  return done(carryFirst(markValue(draft, valueId, true)));
 }
 /** Solo una opción sin guardar: quitar una guardada queda fuera de esta versión. */
 export function removeOption(draft: EditorDraft, optionId: string): Edit {
   const option = draft.options.find((candidate) => candidate.id === optionId);
   if (!option) return fail("OPTION_NOT_FOUND");
   if (option.saved) return fail("SAVED_OPTION");
+  // Al convertir, las filas que sobreviven son las del valor del producto actual.
+  const current = draft.rows.find(
+    (row) => row.productId === draft.current?.productId,
+  );
   return done(
-    mapOption(draft, optionId, (candidate) => ({ ...candidate, marked: true })),
+    carryFirst(
+      mapOption(draft, optionId, (candidate) => ({
+        ...candidate,
+        marked: true,
+        valueForExistingVariants:
+          current?.combination[optionId] ?? candidate.valueForExistingVariants,
+      })),
+    ),
   );
 }
 export const undoRemoveOption = (
