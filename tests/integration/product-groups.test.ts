@@ -715,6 +715,35 @@ describe("guardar un producto con variantes", () => {
       expect(row.modifiers.map((m) => m.modifierId)).toEqual([modifier.id]);
   });
 
+  test("editar sin lista de modificadores no toca las variantes guardadas y las nuevas copian la lista", async () => {
+    const modifier = await db().modifier.create({
+      data: { id: randomUUID(), companyId, name: `Cordones ${randomUUID()}` },
+    });
+    const data = input({
+      modifierIds: [modifier.id],
+      options: [
+        { ...color, values: [{ id: rojo, name: "Rojo" }] },
+        { ...talla, values: options()[1].values },
+      ],
+      variants: [variant(rojo, t40)],
+    });
+    const created = await saved(data);
+    const { modifierIds: _omitted, ...withoutList } = data;
+    const added = variant(rojo, t41);
+    await saved({
+      ...withoutList,
+      expectedUpdatedAt: created.updatedAt.toISOString(),
+      variants: [
+        { ...data.variants[0], kind: "existing" as const, price: 200 },
+        added,
+      ],
+    } as unknown as ReturnType<typeof input>);
+    const rows = await productsOf(data.groupId);
+    expect(rows).toHaveLength(2);
+    for (const row of rows)
+      expect(row.modifiers.map((m) => m.modifierId)).toEqual([modifier.id]);
+  });
+
   test("las variantes nuevas de una conversión toman el destino del producto convertido, también con un cajero", async () => {
     const kitchen = await db().kitchen.create({
       data: { companyId, name: `Bar ${randomUUID()}` },

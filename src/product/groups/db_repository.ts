@@ -116,8 +116,8 @@ const readState = async (
   input: SaveProductGroupInput,
 ): Promise<{
   state: ProductGroupState;
-  /** Una variante existente (o el producto que se convierte): de ella heredan las nuevas. */
-  reference: { id: string; kitchenId: string | null } | null;
+  /** Variantes existentes (o el producto que se convierte), por preferencia: de la primera que sobreviva heredan las nuevas. */
+  references: { id: string; kitchenId: string | null }[];
 }> => {
   const [lockedGroup] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "ProductGroup"
@@ -202,16 +202,16 @@ const readState = async (
   const existing = new Set(
     input.variants.filter((v) => v.kind === "existing").map((v) => v.productId),
   );
-  const reference =
-    products.find((product) => product.groupId === input.groupId) ??
-    products.find((product) => existing.has(product.id)) ??
-    null;
+  const references = [
+    ...products.filter((product) => product.groupId === input.groupId),
+    ...products.filter(
+      (product) =>
+        product.groupId !== input.groupId && existing.has(product.id),
+    ),
+  ].map((product) => ({ id: product.id, kitchenId: product.kitchenId }));
 
   return {
-    reference: reference && {
-      id: reference.id,
-      kitchenId: reference.kitchenId,
-    },
+    references,
     state: {
       group,
       products: products.map((product) => ({
@@ -250,12 +250,17 @@ export const saveProductGroup = async (
     return await basePrisma().$transaction(
       async (tx) => {
         stage = "read_state";
-        const { state, reference } = await readState(tx, companyId, input);
+        const { state, references } = await readState(tx, companyId, input);
 
         stage = "plan";
         const planned = planProductGroupSave(input, state);
         if (!planned.success) throw new GroupSaveRejected(planned);
         const plan = planned.data;
+        // Una variante que se elimina en este guardado no sirve de referencia.
+        const reference =
+          references.find(
+            (candidate) => !plan.deletes.includes(candidate.id),
+          ) ?? null;
         const previous = new Set(
           state.products
             .filter((product) => product.groupId === input.groupId)
