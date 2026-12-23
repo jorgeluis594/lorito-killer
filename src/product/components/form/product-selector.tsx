@@ -102,6 +102,7 @@ export default function ProductSelector<T extends ProductType | undefined>({
           <Button
             variant="outline"
             role="combobox"
+            aria-label={value ? value.name : placeholder}
             type="button"
             aria-expanded={open}
             className={`w-full justify-between ${value && onClick ? "pr-10" : ""}`}

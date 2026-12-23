@@ -7,6 +7,7 @@ import {
   normalizeOptionText as normalize,
   variantFullName,
   variantKey,
+  variantLabel,
   variantValues,
 } from "@/product/groups/use-cases/variant-identity";
 
@@ -236,7 +237,7 @@ export const planProductGroupSave = (
         rows.push({
           productId: product.id,
           field: "delete",
-          message: `${product.name.split(" - ").pop()} ${BLOCK_MESSAGE[block]}`,
+          message: `${variantLabel(group?.options, product)} ${BLOCK_MESSAGE[block]}`,
         });
     }
   }

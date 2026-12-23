@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ProductGroupOption } from "@/product/groups/types";
 import {
+  DELETION_BLOCK_MESSAGE,
   sortVariants,
   variantDeletionBlock,
   variantFullName,
@@ -82,6 +83,7 @@ describe("identidad de la variante", () => {
 
   test("bloquea eliminar una variante con ventas, con stock o dentro de un pack", () => {
     const free = { hasSales: false, stock: 0, packageNames: [] };
+    expect(variantDeletionBlock({ ...free, stock: -1 })).toBe("stock");
     expect(variantDeletionBlock(free)).toBeNull();
     expect(variantDeletionBlock({ ...free, hasSales: true, stock: 3 })).toBe(
       "sales",
@@ -92,5 +94,14 @@ describe("identidad de la variante", () => {
     expect(variantDeletionBlock({ ...free, packageNames: ["Pack"] })).toBe(
       "package",
     );
+  });
+});
+
+describe("mensajes de bloqueo", () => {
+  test("solo ventas y stock ofrecen ocultar; un pack pide sacarla del pack", () => {
+    expect(DELETION_BLOCK_MESSAGE.sales).toContain("ocultarla");
+    expect(DELETION_BLOCK_MESSAGE.stock).toContain("ocultarla");
+    expect(DELETION_BLOCK_MESSAGE.package).not.toContain("ocultar");
+    expect(DELETION_BLOCK_MESSAGE.package).toContain("pack");
   });
 });

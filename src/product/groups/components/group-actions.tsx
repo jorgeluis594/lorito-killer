@@ -19,6 +19,8 @@ import { UnhideKitchenModal } from "@/product/components/data-table/unhide-kitch
 import { getKitchenOptions } from "@/kitchen/actions";
 import type { KitchenOption } from "@/kitchen/types";
 import type { ErrorResponse } from "@/lib/types";
+import { useUserSession } from "@/lib/use-user-session";
+import { DELETION_BLOCK_MESSAGE } from "@/product/groups/use-cases/variant-identity";
 import {
   deleteProductGroupAction,
   getProductGroupAction,
@@ -50,6 +52,7 @@ export function GroupActions({ group, variants }: Props) {
   const setGroup = useProductFormStore((store) => store.setGroup);
   const router = useRouter();
   const { toast } = useToast();
+  const user = useUserSession();
   const hidden = summarizeVariants(variants).hidden;
 
   const fail = (title: string, res: ErrorResponse, offerHide = false) => {
@@ -58,7 +61,12 @@ export function GroupActions({ group, variants }: Props) {
         title,
         message: res.message,
         rows: res.rows.map((row) => row.message),
-        offerHide,
+        // Ocultar no sirve si una variante está en un pack: tampoco se puede ocultar.
+        offerHide:
+          offerHide &&
+          res.rows.every(
+            (row) => !row.message.includes(DELETION_BLOCK_MESSAGE.package),
+          ),
       });
       return;
     }
@@ -94,6 +102,14 @@ export function GroupActions({ group, variants }: Props) {
       return;
     }
     if (res.type === "KitchenConfigurationRequired" && !nextHidden) {
+      // Solo un administrador cambia el destino: a los demás se les dice qué hacer.
+      if (user?.role !== "ADMIN")
+        return toast({
+          title: "Error",
+          variant: "destructive",
+          description:
+            "El destino de preparación de este producto ya no está activo. Pide a un administrador que lo desoculte.",
+        });
       const options = await getKitchenOptions();
       if (options.success) return setKitchens(options.data);
     }
@@ -129,11 +145,12 @@ export function GroupActions({ group, variants }: Props) {
         onConfirm={remove}
         loading={loading}
       >
-        Se eliminarán «{group.name}» y sus {variants.length} variantes.
+        Se eliminarán «{group.name}» y todas sus variantes, incluidas las
+        ocultas.
       </AlertModal>
       <Modal
         title="Separar variantes"
-        description={`Las ${variants.length} variantes de «${group.name}» vuelven a ser productos sueltos con su nombre completo, stock, código y ventas.`}
+        description={`Todas las variantes de «${group.name}», incluidas las ocultas, vuelven a ser productos sueltos con su nombre completo, stock, código y ventas.`}
         isOpen={confirm === "ungroup"}
         onClose={() => setConfirm(null)}
       >

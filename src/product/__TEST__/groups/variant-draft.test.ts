@@ -718,3 +718,35 @@ describe("ciclo de vida de las variantes guardadas", () => {
     expect(restored.options[0].values.every((v) => !v.marked)).toBe(true);
   });
 });
+
+describe("producto de la ficha al guardar", () => {
+  test("el producto que se convierte va primero aunque una fila vinculada lo preceda en la tabla", () => {
+    const first = id();
+    const draft = withOptions(createDraft(base, { productId: convertedId }));
+    const rows = orderedRows(draft);
+    // Se elige como producto actual la última combinación y se vincula la primera.
+    const chosen = chooseCurrentRow(draft, rows[5].ref);
+    const linked = ok(
+      linkExisting(chosen, rows[0].ref, {
+        id: first,
+        price: 10,
+        purchasePrice: null,
+        stock: 1,
+        sku: null,
+      }),
+    );
+    expect(liveRows(linked)[0].productId).toBe(first);
+    const input = buildSaveInput(linked, meta);
+    const existing = input.variants.filter((v) => v.kind === "existing");
+    expect(existing.map((v) => v.productId)).toEqual([convertedId, first]);
+    expect(input.variants).toHaveLength(6);
+  });
+
+  test("no se elimina una variante guardada con stock negativo", () => {
+    const { draft, variants } = savedGroup([0, -1, 0, 0]);
+    expect(removeSavedRow(draft, variants[1].id!)).toEqual({
+      success: false,
+      error: { code: "SAVED_WITH_STOCK" },
+    });
+  });
+});

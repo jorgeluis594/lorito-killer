@@ -18,6 +18,7 @@ import {
   DELETION_BLOCK_MESSAGE,
   sortVariants,
   variantDeletionBlock,
+  variantLabel,
 } from "@/product/groups/use-cases/variant-identity";
 
 /** Un rechazo de la transacción: se deshace todo y se devuelve tal cual. */
@@ -146,6 +147,11 @@ const readState = async (
   state: ProductGroupState;
   /** Variantes existentes y, después, los productos que se convierten o vinculan en el orden de la ficha: de la primera que sobreviva heredan las nuevas y los vinculados. */
   references: { id: string; kitchenId: string | null }[];
+  /** Productos que hoy están ocultos, con su destino: al volverse visibles se valida. */
+  hidden: Map<
+    string,
+    { kitchenId: string | null; variantKey: string | null; name: string }
+  >;
 }> => {
   const [lockedGroup] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "ProductGroup"
@@ -231,6 +237,18 @@ const readState = async (
 
   return {
     references,
+    hidden: new Map(
+      products
+        .filter((product) => product.hidden)
+        .map((product) => [
+          product.id,
+          {
+            kitchenId: product.kitchenId,
+            variantKey: product.variantKey,
+            name: product.name,
+          },
+        ]),
+    ),
     state: {
       group,
       products: products.map((product) => ({
@@ -267,7 +285,11 @@ export const saveProductGroup = async (
     return await basePrisma().$transaction(
       async (tx) => {
         stage = "read_state";
-        const { state, references } = await readState(tx, companyId, input);
+        const { state, references, hidden } = await readState(
+          tx,
+          companyId,
+          input,
+        );
 
         stage = "plan";
         const planned = planProductGroupSave(input, state);
@@ -304,6 +326,29 @@ export const saveProductGroup = async (
                   ? error.message
                   : "La cocina no está activa",
             });
+          }
+        }
+
+        // Una variante que pasa de oculta a visible valida su destino, como al desocultar un producto suelto.
+        if (kitchenId === undefined) {
+          for (const variant of plan.updates) {
+            const before = hidden.get(variant.productId);
+            if (variant.hidden || !before) continue;
+            try {
+              await assertActiveKitchen(tx, companyId, before.kitchenId);
+            } catch {
+              throw rejectRows(
+                "Revisa las filas marcadas",
+                [
+                  {
+                    productId: variant.productId,
+                    field: "hidden",
+                    message: `${variantLabel(plan.options, { name: variant.name, variantKey: variant.variantKey })} tiene un destino de preparación que ya no está activo. Desoculta el producto desde la lista para elegir otro`,
+                  },
+                ],
+                "KitchenConfigurationRequired",
+              );
+            }
           }
         }
 
@@ -541,27 +586,41 @@ const lockGroup = async (
     SELECT id FROM "Product"
     WHERE "companyId" = ${companyId} AND "groupId" = ${groupId}
     ORDER BY id FOR UPDATE`;
-  return tx.product.findMany({
-    where: { companyId, groupId },
-    orderBy: { createdAt: "asc" },
+  const row = await tx.productGroup.findFirst({
+    where: { id: groupId, companyId },
   });
+  return {
+    options: (row && readGroup(row)?.options) || null,
+    products: await tx.product.findMany({
+      where: { companyId, groupId },
+      orderBy: { createdAt: "asc" },
+    }),
+  };
 };
 
-type Locked = Awaited<ReturnType<typeof lockGroup>>;
+type Locked = Awaited<ReturnType<typeof lockGroup>>["products"];
+type Options = Awaited<ReturnType<typeof lockGroup>>["options"];
 
 /** Una operación sobre todo el grupo, en una transacción, con el mismo manejo de rechazos que el guardado. */
 const lifecycle = async <T>(
   stage: string,
   companyId: string,
   groupId: string,
-  run: (tx: Prisma.TransactionClient, products: Locked) => Promise<T>,
+  run: (
+    tx: Prisma.TransactionClient,
+    products: Locked,
+    options: Options,
+  ) => Promise<T>,
 ): Promise<response<T>> => {
   const startedAt = Date.now();
   try {
     return await basePrisma().$transaction(
       async (tx) => {
-        const products = await lockGroup(tx, companyId, groupId);
-        return { success: true as const, data: await run(tx, products) };
+        const { products, options } = await lockGroup(tx, companyId, groupId);
+        return {
+          success: true as const,
+          data: await run(tx, products, options),
+        };
       },
       {
         isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
@@ -588,15 +647,16 @@ const lifecycle = async <T>(
 const rejectRows = (
   message: string,
   rows: NonNullable<ErrorResponse["rows"]>,
+  type:
+    | "ProductGroupInvalid"
+    | "KitchenConfigurationRequired" = "ProductGroupInvalid",
 ) =>
   new GroupSaveRejected({
     success: false,
-    type: "ProductGroupInvalid",
+    type,
     message,
     rows,
   });
-
-const shortName = (name: string) => name.split(" - ").pop() ?? name;
 
 /**
  * Oculta o desoculta todas las variantes. Al ocultar rechaza si una está en un
@@ -608,7 +668,7 @@ export const setProductGroupHidden = (
   hidden: boolean,
   kitchenId?: string | null,
 ): Promise<response<{ groupId: string }>> =>
-  lifecycle("hidden", companyId, groupId, async (tx, products) => {
+  lifecycle("hidden", companyId, groupId, async (tx, products, options) => {
     if (hidden) {
       const { packNames } = await salesAndPacks(
         tx,
@@ -621,7 +681,7 @@ export const setProductGroupHidden = (
               {
                 productId: product.id,
                 field: "hidden" as const,
-                message: `${shortName(product.name)} está en el pack ${packs.join(", ")}. Quítala del pack para ocultar el producto`,
+                message: `${variantLabel(options, product)} está en el pack ${packs.join(", ")}. Quítala del pack para ocultar el producto`,
               },
             ]
           : [];
@@ -678,7 +738,7 @@ export const deleteProductGroup = (
   companyId: string,
   groupId: string,
 ): Promise<response<{ productIds: string[] }>> =>
-  lifecycle("delete", companyId, groupId, async (tx, products) => {
+  lifecycle("delete", companyId, groupId, async (tx, products, options) => {
     const { soldIds, packNames } = await salesAndPacks(
       tx,
       products.map((product) => product.id),
@@ -694,7 +754,7 @@ export const deleteProductGroup = (
             {
               productId: product.id,
               field: "delete" as const,
-              message: `${shortName(product.name)} ${DELETION_BLOCK_MESSAGE[block]}`,
+              message: `${variantLabel(options, product)} ${DELETION_BLOCK_MESSAGE[block]}`,
             },
           ]
         : [];

@@ -25,6 +25,7 @@ import {
   type OptionBuffer,
 } from "@/product/groups/use-cases/option-buffer";
 import { PRODUCT_GROUP_LIMITS } from "@/product/groups/schema";
+import { DELETION_BLOCK_MESSAGE } from "@/product/groups/use-cases/variant-identity";
 import {
   addCombination,
   applyToAll,
@@ -567,22 +568,27 @@ export default function VariantsSection({
                           {label}
                         </span>
                         <div className="flex flex-wrap gap-2">
-                          {error && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              aria-label={`Ocultar ${label} en lugar de eliminarla`}
-                              onClick={() =>
-                                onChange(
-                                  setRow(restoreRow(draft, row.ref), row.ref, {
-                                    hidden: true,
-                                  }),
-                                )
-                              }
-                            >
-                              Ocultar
-                            </Button>
-                          )}
+                          {error &&
+                            !error.includes(DELETION_BLOCK_MESSAGE.package) && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                aria-label={`Ocultar ${label} en lugar de eliminarla`}
+                                onClick={() =>
+                                  onChange(
+                                    setRow(
+                                      restoreRow(draft, row.ref),
+                                      row.ref,
+                                      {
+                                        hidden: true,
+                                      },
+                                    ),
+                                  )
+                                }
+                              >
+                                Ocultar
+                              </Button>
+                            )}
                           <Button
                             type="button"
                             variant="outline"

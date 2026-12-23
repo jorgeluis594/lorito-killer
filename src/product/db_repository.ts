@@ -1324,7 +1324,7 @@ export const deleteProduct = async (
       return {
         success: false,
         type: "ProductGrouped",
-        message: "El producto no existe o ahora es una variante",
+        message: "Este producto ahora es una variante. Recarga la lista",
       };
     return { success: true, data: product };
   } catch (error: any) {

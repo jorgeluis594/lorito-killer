@@ -829,7 +829,7 @@ export function removalBlock(
       draft.rows.some(
         (row) =>
           row.saved &&
-          row.stock > 0 &&
+          row.stock !== 0 &&
           row.combination[option.id] === valueId &&
           removalOf(draft, row) === null,
       )
@@ -876,7 +876,7 @@ export function removeSavedRow(draft: EditorDraft, ref: string): Edit {
   const row = draft.rows.find((candidate) => candidate.ref === ref);
   if (!row) return fail("ROW_NOT_FOUND");
   if (!row.saved) return fail("UNSAVED_VARIANT");
-  if (row.stock > 0) return fail("SAVED_WITH_STOCK");
+  if (row.stock !== 0) return fail("SAVED_WITH_STOCK");
   const next = mapRows(
     draft,
     (candidate) => ({ ...candidate, marked: true }),
@@ -972,19 +972,26 @@ export function buildSaveInput(
         name: value.name.trim(),
       })),
     })),
-    variants: liveRows(draft).map((row) => {
-      const common = {
-        productId: row.productId,
-        valueIds: options.map((option) => row.combination[option.id]),
-        sku: row.sku?.trim() || null,
-        price: row.price,
-        purchasePrice: row.purchasePrice,
-        hidden: row.hidden,
-      };
-      return row.kind === "new"
-        ? { kind: "new" as const, ...common, initialStock: row.stock }
-        : { kind: "existing" as const, ...common };
-    }),
+    // El producto de la ficha va primero: el servidor toma de él el destino y los modificadores de los vinculados.
+    variants: [...liveRows(draft)]
+      .sort(
+        (a, b) =>
+          Number(b.productId === draft.current?.productId) -
+          Number(a.productId === draft.current?.productId),
+      )
+      .map((row) => {
+        const common = {
+          productId: row.productId,
+          valueIds: options.map((option) => row.combination[option.id]),
+          sku: row.sku?.trim() || null,
+          price: row.price,
+          purchasePrice: row.purchasePrice,
+          hidden: row.hidden,
+        };
+        return row.kind === "new"
+          ? { kind: "new" as const, ...common, initialStock: row.stock }
+          : { kind: "existing" as const, ...common };
+      }),
     deletedProductIds: draft.rows
       .filter((row) => row.saved && removalOf(draft, row) !== null)
       .map((row) => row.productId),

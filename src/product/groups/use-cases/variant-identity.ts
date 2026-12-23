@@ -20,6 +20,17 @@ export const variantValues = (
   return values;
 };
 
+/** «Rojo / 42», de la clave y las opciones: un valor puede contener « - », así que no se corta el nombre. */
+export const variantLabel = (
+  options: readonly ProductGroupOption[] | null | undefined,
+  product: { name: string; variantKey: string | null },
+): string =>
+  (options && product.variantKey
+    ? variantValues(options, product.variantKey)
+        ?.map((value) => value.name)
+        .join(" / ")
+    : null) ?? product.name;
+
 /** «Adidas F50 Club - Rojo / 42» */
 export const variantFullName = (
   groupName: string,
@@ -59,7 +70,7 @@ export const variantDeletionBlock = (product: {
   packageNames: readonly string[];
 }): "sales" | "stock" | "package" | null => {
   if (product.hasSales) return "sales";
-  if (product.stock > 0) return "stock";
+  if (product.stock !== 0) return "stock";
   if (product.packageNames.length > 0) return "package";
   return null;
 };
@@ -68,7 +79,7 @@ export const variantDeletionBlock = (product: {
 export const DELETION_BLOCK_MESSAGE = {
   sales: "ya tiene ventas. Puedes ocultarla",
   stock: "todavía tiene stock. Ajusta el stock a 0 o puedes ocultarla",
-  package: "está en un pack. Quítala del pack o puedes ocultarla",
+  package: "está en un pack. Quítala del pack primero",
 } as const;
 
 /** Texto de una opción o valor sin distinguir mayúsculas ni espacios de los bordes. */

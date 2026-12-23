@@ -58,6 +58,17 @@ import {
   saveProductGroup,
   setProductGroupHidden,
 } from "@/product/groups/db_repository";
+import {
+  addOption,
+  buildSaveInput,
+  chooseCurrentRow,
+  createDraft,
+  linkExisting,
+  liveRows,
+  orderedRows,
+  type Edit,
+  type EditorDraft,
+} from "@/product/groups/use-cases/variant-draft";
 import { variantKey } from "@/product/groups/use-cases/variant-identity";
 
 const db = () => prisma();
@@ -944,6 +955,91 @@ describe("guardar un producto con variantes", () => {
       expect(await modifierIdsOf(linked)).toEqual([modifier.id]);
     });
 
+    test("el producto de la ficha es la referencia aunque la fila vinculada vaya antes en la tabla", async () => {
+      const [kitchenA, kitchenB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().kitchen.create({
+            data: { companyId, name: `Orden ${name} ${randomUUID()}` },
+          }),
+        ),
+      );
+      const [modA, modB] = await Promise.all(
+        ["A", "B"].map((name) =>
+          db().modifier.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              name: `O${name} ${randomUUID()}`,
+            },
+          }),
+        ),
+      );
+      for (const withList of [false, true]) {
+        const linked = await looseProduct({ kitchenId: kitchenB.id });
+        await db().productModifier.create({
+          data: { productId: linked, modifierId: modB.id, companyId },
+        });
+        const original = await looseProduct({ kitchenId: kitchenA.id });
+        await db().productModifier.create({
+          data: { productId: original, modifierId: modA.id, companyId },
+        });
+        const step = (edit: Edit): EditorDraft => {
+          if (!edit.success) throw new Error(edit.error.code);
+          return edit.data;
+        };
+        let draft = createDraft(
+          { sku: null, price: 180, purchasePrice: null, stock: 2 },
+          { productId: original },
+        );
+        draft = step(
+          addOption(draft, {
+            id: randomUUID(),
+            name: "Color",
+            values: [{ id: randomUUID(), name: "Rojo" }],
+          }),
+        );
+        draft = step(
+          addOption(draft, {
+            id: randomUUID(),
+            name: "Talla",
+            values: ["40", "41", "42"].map((name) => ({
+              id: randomUUID(),
+              name,
+            })),
+          }),
+        );
+        const rows = orderedRows(draft);
+        // El producto actual pasa a la última combinación y se vincula la primera.
+        draft = chooseCurrentRow(draft, rows[2].ref);
+        draft = step(
+          linkExisting(draft, rows[0].ref, {
+            id: linked,
+            price: 175,
+            purchasePrice: null,
+            stock: 1,
+            sku: null,
+          }),
+        );
+        expect(liveRows(draft)[0].productId).toBe(linked);
+        const data = buildSaveInput(draft, {
+          groupId: randomUUID(),
+          name: "Orden F50",
+          description: "Ficha",
+          categoryIds: [],
+          ...(withList ? { modifierIds: [modA.id] } : {}),
+        });
+        const result = await saved(data as never);
+        expect(result).toMatchObject({ linked: 2, created: 1 });
+        const products = await productsOf(data.groupId);
+        expect(products).toHaveLength(3);
+        for (const product of products) {
+          expect(product.kitchenId).toBe(kitchenA.id);
+          expect(product.modifiers.map((m) => m.modifierId)).toEqual([modA.id]);
+        }
+        expect(products.some((p) => p.id === original)).toBe(true);
+      }
+    });
+
     test("rechaza vincular un producto que ya es variante, con el nombre de su producto", async () => {
       const { data } = await linkedData({}, ids.variant);
       const res = await saveProductGroupAction(data);
@@ -1033,6 +1129,44 @@ describe("guardar un producto con variantes", () => {
       );
       expect(free.success).toBe(true);
       expect((await rowsOf(data.groupId)).every((r) => !r.hidden)).toBe(true);
+    });
+
+    test("desocultar una variante con su destino desactivado se rechaza y no escribe nada", async () => {
+      const kitchen = await db().kitchen.create({
+        data: { companyId, name: `Cocina ${randomUUID()}` },
+      });
+      const { data, result } = await created();
+      await db().product.updateMany({
+        where: { groupId: data.groupId },
+        data: { kitchenId: kitchen.id, hidden: true },
+      });
+      await db().kitchen.update({
+        where: { id: kitchen.id },
+        data: { status: "INACTIVE" },
+      });
+      const before = await rowsOf(data.groupId);
+      const res = await saveProductGroupAction({
+        ...data,
+        expectedUpdatedAt: result.updatedAt.toISOString(),
+        variants: data.variants.map((v, index) => ({
+          ...v,
+          kind: "existing" as const,
+          hidden: index !== 0,
+        })),
+      });
+      expect(res).toMatchObject({
+        success: false,
+        type: "KitchenConfigurationRequired",
+      });
+      expect(!res.success && res.rows?.[0]).toMatchObject({
+        productId: data.variants[0].productId,
+        field: "hidden",
+      });
+      const after = await rowsOf(data.groupId);
+      expect(after.every((r) => r.hidden)).toBe(true);
+      expect(after.map((r) => r.updatedAt)).toEqual(
+        before.map((r) => r.updatedAt),
+      );
     });
 
     test("una ficha abierta antes de ocultar el producto recibe el aviso de cambio", async () => {

@@ -85,3 +85,30 @@ describe("sección de variantes de un producto guardado", () => {
     expect(render(marked.data)).not.toContain("en lugar de eliminarla");
   });
 });
+
+describe("variante marcada y rechazada por un pack", () => {
+  test("no ofrece ocultar y dice qué hacer", async () => {
+    const { DELETION_BLOCK_MESSAGE } = await import(
+      "@/product/groups/use-cases/variant-identity"
+    );
+    const marked = removeSavedRow(draftFromGroup(group, variants), "p40");
+    if (!marked.success) throw new Error(marked.error.code);
+    const html = renderToStaticMarkup(
+      <VariantsSection
+        draft={marked.data}
+        readBase={() => ({
+          sku: null,
+          price: 0,
+          purchasePrice: null,
+          stock: 0,
+        })}
+        currentProductId={null}
+        rowErrors={{ p40: `40 ${DELETION_BLOCK_MESSAGE.package}` }}
+        onChange={() => undefined}
+      />,
+    );
+    expect(html).toContain("Quítala del pack primero");
+    expect(html).not.toContain("en lugar de eliminarla");
+    expect(html).toContain('aria-label="Deshacer eliminar 40"');
+  });
+});
