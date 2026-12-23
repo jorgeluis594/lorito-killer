@@ -728,7 +728,7 @@ describe("guardar un producto con variantes", () => {
       variants: [variant(rojo, t40)],
     });
     const created = await saved(data);
-    const { modifierIds: _omitted, ...withoutList } = data;
+    const withoutList = input({ options: data.options, groupId: data.groupId });
     const added = variant(rojo, t41);
     await saved({
       ...withoutList,
