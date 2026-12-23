@@ -245,6 +245,7 @@ export type CollectibleOrderView = Readonly<{
     name: string | null;
     documentType: string | null;
     documentNumber: string | null;
+    address: string | null;
   }> | null;
   seller: Readonly<{ id: string; name: string | null }> | null;
   total: number;

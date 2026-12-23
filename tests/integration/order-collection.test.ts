@@ -574,6 +574,65 @@ describe("cobro de pedidos por cobrar", () => {
     });
   });
 
+  test.each([
+    { documentType: "receipt" as const, address: "" },
+    { documentType: "receipt" as const, address: "Av. Fiscal 789" },
+    { documentType: "invoice" as const, address: "Av. Fiscal 789" },
+  ])(
+    "un comprobante $documentType con los datos del cliente del pedido (dirección «$address») no crea otro cliente",
+    async ({ documentType, address }) => {
+      const customer = await db().customer.create({
+        data: {
+          companyId: company,
+          documentType: "RUC",
+          documentNumber: "20987654321",
+          legalName: "Cliente Con Direccion SAC",
+          address: "Av. Fiscal 789",
+        },
+      });
+      const orderId = await createOrder({
+        total: 100,
+        items: [{ quantity: 1, price: 100 }],
+        customerId: customer.id,
+      });
+      // La pantalla precarga la dirección del cliente.
+      expect((await findCollectibleOrder(company, orderId))?.customer).toEqual({
+        id: customer.id,
+        name: "Cliente Con Direccion SAC",
+        documentType: "RUC",
+        documentNumber: "20987654321",
+        address: "Av. Fiscal 789",
+      });
+      const before = await db().customer.count({
+        where: { companyId: company },
+      });
+      const result = await confirmOrderCollection(
+        settleInput(orderId, {
+          expectedTotal: 100,
+          expectedBalance: 100,
+          amount: 100,
+          receipt: {
+            documentType,
+            customer: {
+              documentType: "RUC",
+              documentNumber: "20987654321",
+              legalName: "Cliente Con Direccion SAC",
+              address,
+            },
+          },
+        }),
+      );
+      expect(result.success).toBe(true);
+      const document = await db().document.findFirstOrThrow({
+        where: { orderId },
+      });
+      expect(document.customerId).toBe(customer.id);
+      expect(
+        await db().customer.count({ where: { companyId: company } }),
+      ).toBe(before);
+    },
+  );
+
   test("un pedido histórico completado sin pagos no está por cobrar y cobrarlo se rechaza", async () => {
     const historic = await createOrder({
       total: 100,

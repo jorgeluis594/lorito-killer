@@ -92,6 +92,7 @@ export const orderView = (
     name: "Rosa Quispe",
     documentType: "DNI",
     documentNumber: "45678912",
+    address: null,
   },
   seller: null,
   total: 978,

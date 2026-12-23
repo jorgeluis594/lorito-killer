@@ -219,6 +219,7 @@ export async function findCollectibleOrder(
           legalName: true,
           documentType: true,
           documentNumber: true,
+          address: true,
         },
       },
       seller: { select: { id: true, name: true } },
@@ -329,6 +330,7 @@ export async function findCollectibleOrder(
           name: order.customer.legalName,
           documentType: order.customer.documentType,
           documentNumber: order.customer.documentNumber,
+          address: order.customer.address,
         }
       : null,
     seller: order.seller,
@@ -830,6 +832,7 @@ async function collectInTransaction(
     );
 
   // Cliente del comprobante: solo si los datos difieren del cliente del pedido.
+  // Una dirección vacía no difiere: no hay nada distinto que imprimir.
   let documentCustomerId = order.customerId;
   if (receipt.documentType !== "ticket" && receipt.customer) {
     const existing = order.customerId
@@ -848,7 +851,8 @@ async function collectInTransaction(
       existing.documentType === receipt.customer.documentType &&
       existing.documentNumber === receipt.customer.documentNumber &&
       existing.legalName === receipt.customer.legalName &&
-      (existing.address ?? "") === receipt.customer.address;
+      (receipt.customer.address === "" ||
+        (existing.address ?? "").trim() === receipt.customer.address);
     if (!same) {
       const created = await tx.customer.create({
         data: { ...receipt.customer, companyId: user.companyId },
