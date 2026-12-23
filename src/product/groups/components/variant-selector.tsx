@@ -172,6 +172,8 @@ export function VariantSelectorBody({
 
 type VariantSelectorProps = Omit<VariantSelectorBodyProps, "inDialog"> & {
   open: boolean;
+  /** Al cerrar: devuelve el foco (Radix solo lo hace con un disparador). */
+  onCloseFocus?: (added: boolean) => void;
 };
 
 /** Selector de variante: hoja inferior en el celular y diálogo en escritorio. */
@@ -179,9 +181,9 @@ export default function VariantSelector({
   open,
   onConfirm,
   onCancel,
+  onCloseFocus,
   ...body
 }: VariantSelectorProps) {
-  // Al agregar, el foco lo lleva el buscador; al cerrar sin agregar, vuelve a la fila.
   const confirmed = useRef(false);
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
@@ -191,7 +193,9 @@ export default function VariantSelector({
           "max-sm:bottom-0 max-sm:top-auto max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-t-xl",
         )}
         onCloseAutoFocus={(event) => {
-          if (confirmed.current) event.preventDefault();
+          // Radix solo devuelve el foco a un disparador; aquí lo decide quien abre.
+          event.preventDefault();
+          onCloseFocus?.(confirmed.current);
           confirmed.current = false;
         }}
       >

@@ -48,10 +48,10 @@ export default function ProductsSearcher({
   const [categoryId, setCategoryId] = useState("all");
   const [sortBy, setSortBy] = useState<SortKey>("name_asc");
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
-  const [variantTarget, setVariantTarget] = useState<Extract<
-    CatalogEntry,
-    { kind: "group" }
-  > | null>(null);
+  const [variantTarget, setVariantTarget] = useState<{
+    entry: Extract<CatalogEntry, { kind: "group" }>;
+    row: number;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -163,19 +163,19 @@ export default function ProductsSearcher({
     finishAdding(product, resetSearch);
   }
 
-  function selectEntry(entry: CatalogEntry) {
+  function selectEntry(entry: CatalogEntry, row: number) {
     if (entry.kind === "product") {
       selectProduct(entry.product);
       return;
     }
     // Con una sola variante visible no hay nada que elegir.
     if (entry.variants.length === 1) selectProduct(entry.variants[0]);
-    else setVariantTarget(entry);
+    else setVariantTarget({ entry, row });
   }
 
   async function submitSearch() {
     if (!loading && !error && active >= 0 && entries[active]) {
-      selectEntry(entries[active]);
+      selectEntry(entries[active], active);
       return;
     }
     const query = search.trim();
@@ -362,7 +362,7 @@ export default function ProductsSearcher({
                     "mb-2 flex min-h-20 w-full items-center gap-4 rounded-lg border border-transparent px-4 py-4 text-left hover:border-input hover:bg-accent focus-visible:bg-accent",
                     active === index && "bg-accent",
                   )}
-                  onClick={() => selectEntry(entry)}
+                  onClick={() => selectEntry(entry, index)}
                 >
                   <ProductThumbnail
                     src={product.photos?.[0]?.url}
@@ -406,8 +406,8 @@ export default function ProductsSearcher({
       {variantTarget && (
         <VariantSelector
           open
-          group={variantTarget.group}
-          variants={variantTarget.variants}
+          group={variantTarget.entry.group}
+          variants={variantTarget.entry.variants}
           continues={(variant) => {
             const entry = productEntry(
               saleModifiers.status,
@@ -417,6 +417,16 @@ export default function ProductsSearcher({
             return entry === "selector" || entry === "wait";
           }}
           onCancel={() => setVariantTarget(null)}
+          onCloseFocus={(added) => {
+            // Agregó: el foco vuelve al buscador, salvo que se abra el selector
+            // de modificadores. Cerró: vuelve a la fila que lo abrió.
+            if (!added)
+              document
+                .getElementById(`sale-result-${variantTarget.row}`)
+                ?.focus();
+            else if (!document.querySelector('[role="dialog"]'))
+              input.current?.focus();
+          }}
           onConfirm={(variant) => {
             setVariantTarget(null);
             selectProduct(variant);
