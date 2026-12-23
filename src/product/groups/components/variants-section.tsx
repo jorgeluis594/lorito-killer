@@ -98,11 +98,11 @@ function VariantRow({
       : removeRow(draft, row.ref);
   return (
     <li
-      className={`grid gap-3 rounded-container border p-3 sm:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)_auto] sm:items-start sm:gap-2 ${error ? "border-destructive" : ""}`}
+      className={`grid gap-3 rounded-container border p-3 sm:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)_44px] sm:items-start sm:gap-2 ${error ? "border-destructive" : ""}`}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 sm:min-h-[var(--field-height)]">
         <span className="break-words font-bold">{label}</span>
-        {!row.saved && row.kind === "new" && draft.saved && (
+        {!row.saved && row.kind === "new" && (draft.saved || draft.current) && (
           <Badge variant="secondary">Nueva</Badge>
         )}
         {!row.saved && row.kind === "existing" && isCurrent && (

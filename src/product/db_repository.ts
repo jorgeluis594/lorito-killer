@@ -18,7 +18,7 @@ import {
   DishProduct,
   DishProductType,
 } from "./types";
-import { response } from "@/lib/types";
+import type { ErrorResponse, response } from "@/lib/types";
 import { log } from "@/lib/log";
 import {
   $Enums,
@@ -775,6 +775,26 @@ const updatePackageProduct = async (
  * Anota en `state` si la edición reactiva un producto oculto, antes de validar
  * la Kitchen: si esa validación lanza, el llamador igual sabe etiquetar el error.
  */
+/** Única fuente del rechazo al editar o eliminar como suelto un producto que ya es variante. */
+export const productGroupedResponse = (groupName?: string): ErrorResponse => ({
+  success: false,
+  type: "ProductGrouped",
+  message: groupName
+    ? `Este producto ahora es una variante de ${groupName}. Recarga la lista`
+    : "Este producto ahora es una variante. Recarga la lista",
+});
+
+export const findProductGroupedResponse = async (
+  companyId: string,
+  productId: string,
+): Promise<ErrorResponse> => {
+  const product = await prisma().product.findFirst({
+    where: { id: productId, companyId },
+    select: { group: { select: { name: true } } },
+  });
+  return productGroupedResponse(product?.group?.name);
+};
+
 export const updateProductWithin = async (
   db: Prisma.TransactionClient,
   input: Product,
@@ -785,15 +805,15 @@ export const updateProductWithin = async (
   const product = rest as Product;
   const current = await db.product.findFirst({
     where: { id: product.id, companyId: product.companyId },
-    select: { hidden: true, kitchenId: true, groupId: true },
+    select: {
+      hidden: true,
+      kitchenId: true,
+      groupId: true,
+      group: { select: { name: true } },
+    },
   });
   if (!current) return { success: false, message: "Producto no encontrado" };
-  if (current.groupId)
-    return {
-      success: false,
-      type: "ProductGrouped",
-      message: "El producto es una variante: edítalo desde su grupo",
-    };
+  if (current.groupId) return productGroupedResponse(current.group?.name);
   state.reactivating = current.hidden && !product.hidden;
   if (!product.hidden)
     await assertActiveKitchen(
@@ -1321,11 +1341,7 @@ export const deleteProduct = async (
       where: { id: product.id, companyId: product.companyId, groupId: null },
     });
     if (count === 0)
-      return {
-        success: false,
-        type: "ProductGrouped",
-        message: "Este producto ahora es una variante. Recarga la lista",
-      };
+      return findProductGroupedResponse(product.companyId, product.id!);
     return { success: true, data: product };
   } catch (error: any) {
     return { success: false, message: error.message };

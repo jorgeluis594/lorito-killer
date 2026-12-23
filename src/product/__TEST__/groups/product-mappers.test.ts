@@ -84,9 +84,15 @@ describe("mapeadores de producto", () => {
       hidden: false,
       kitchenId: null,
       groupId: "g-1",
+      group: { name: "Adidas F50 Club" },
     });
     const result = await updateProductWithin(ctx.db as never, products[0]);
-    expect(result).toMatchObject({ success: false, type: "ProductGrouped" });
+    expect(result).toEqual({
+      success: false,
+      type: "ProductGrouped",
+      message:
+        "Este producto ahora es una variante de Adidas F50 Club. Recarga la lista",
+    });
     expect(ctx.db.product.update).not.toHaveBeenCalled();
   });
 });

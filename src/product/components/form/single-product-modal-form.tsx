@@ -168,6 +168,7 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
   const initialDraft = useRef<EditorDraft | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [changed, setChanged] = useState(false);
+  const changedNotice = useRef<HTMLDivElement>(null);
   const [photoTouched, setPhotoTouched] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const newGroupId = useRef(crypto.randomUUID());
@@ -228,6 +229,12 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
   };
 
   const skuDebounce = debounce(skuSearch, 200);
+
+  // El aviso se monta arriba del formulario: se trae a la vista y recibe el foco
+  // para que también se anuncie cuando se guarda desde el final.
+  useEffect(() => {
+    if (changed) changedNotice.current?.focus();
+  }, [changed]);
 
   useEffect(() => {
     skuDebounce(productSku!).catch((error) => console.error("Error", error));
@@ -605,7 +612,12 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5 sm:px-8">
           {changed && (
-            <Alert variant="destructive" className="mb-5">
+            <Alert
+              ref={changedNotice}
+              tabIndex={-1}
+              variant="destructive"
+              className="mb-5"
+            >
               <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
                 Este producto cambió mientras lo editabas. Recarga para ver la
                 versión actual y vuelve a aplicar tus cambios
