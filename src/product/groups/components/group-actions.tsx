@@ -152,7 +152,7 @@ export function GroupActions({ group, variants }: Props) {
       </Modal>
       <Modal
         title={refusal?.title ?? ""}
-        description={refusal?.message ?? ""}
+        description="No se cambió nada. Esto lo impide:"
         isOpen={refusal !== null}
         onClose={() => setRefusal(null)}
       >
