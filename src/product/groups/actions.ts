@@ -1,5 +1,6 @@
 "use server";
 
+import * as z from "zod";
 import { revalidatePath } from "next/cache";
 import { protectedAction } from "@/authorization/server";
 import { hasPermission } from "@/authorization/helpers";
@@ -89,5 +90,7 @@ export const getProductGroupAction = protectedAction(
     user,
     groupId: string,
   ): Promise<response<{ group: ProductGroup; variants: ProductVariant[] }>> =>
-    findProductGroup(user.companyId, groupId),
+    z.string().uuid().safeParse(groupId).success
+      ? findProductGroup(user.companyId, groupId)
+      : { success: false, message: "Producto no encontrado" },
 );

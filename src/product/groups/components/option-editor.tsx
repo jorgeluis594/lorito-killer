@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -62,10 +62,16 @@ export default function OptionEditor({
   savedValueIds,
   issues,
   askExistingValue,
-  onChange,
+  onChange: emit,
   onDone,
   onCancel,
 }: Props) {
+  // Los avisos aparecen tras la primera edición, no al abrir una opción nueva.
+  const [touched, setTouched] = useState(!buffer.isNew);
+  const onChange = (next: OptionBuffer) => {
+    setTouched(true);
+    emit(next);
+  };
   const focusId = useRef<string | null>(null);
   const inputs = useRef(new Map<string, HTMLInputElement>());
 
@@ -104,7 +110,9 @@ export default function OptionEditor({
 
   const issueFor = (valueId: string) =>
     issues.find((issue) => "valueId" in issue && issue.valueId === valueId);
-  const general = issues.filter((issue) => !("valueId" in issue));
+  const general = touched
+    ? issues.filter((issue) => !("valueId" in issue))
+    : [];
 
   return (
     <div className="grid gap-4 rounded-container border bg-card p-4">
@@ -117,7 +125,9 @@ export default function OptionEditor({
           autoComplete="off"
           placeholder="Color, Talla…"
           value={buffer.name}
-          aria-invalid={issues.some((issue) => issue.kind.startsWith("NAME"))}
+          aria-invalid={
+            touched && issues.some((issue) => issue.kind.startsWith("NAME"))
+          }
           onChange={(event) =>
             onChange({ ...buffer, name: event.target.value })
           }
@@ -216,14 +226,16 @@ export default function OptionEditor({
       </fieldset>
       {askExistingValue && typed.length > 0 && (
         <div className="grid gap-1">
-          <Label>Las variantes actuales serán</Label>
+          <Label htmlFor={`existing-value-${buffer.optionId}`}>
+            Las variantes actuales serán
+          </Label>
           <Select
             value={buffer.valueForExistingVariants ?? typed[0].id}
             onValueChange={(valueForExistingVariants) =>
               onChange({ ...buffer, valueForExistingVariants })
             }
           >
-            <SelectTrigger>
+            <SelectTrigger id={`existing-value-${buffer.optionId}`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

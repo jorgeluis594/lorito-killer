@@ -6,7 +6,7 @@ import {
 } from "@/product/groups/schema";
 
 const option = (n: number, values = 1) => ({
-  id: `o${n}`,
+  id: randomUUID(),
   name: `Opción ${n}`,
   values: Array.from({ length: values }, (_, i) => ({
     id: randomUUID(),
@@ -87,13 +87,17 @@ describe("esquema de grupo de productos", () => {
       ProductGroupOptionsSchema.safeParse({ Color: ["Rojo"] }).success,
     ).toBe(false);
     expect(
-      ProductGroupOptionsSchema.safeParse([{ id: "o1", name: "Color" }])
+      ProductGroupOptionsSchema.safeParse([{ id: randomUUID(), name: "Color" }])
         .success,
     ).toBe(false);
     expect(ProductGroupOptionsSchema.safeParse([]).success).toBe(false);
     expect(
       ProductGroupOptionsSchema.safeParse([
-        { id: "o1", name: "", values: [{ id: "v", name: "x" }] },
+        {
+          id: randomUUID(),
+          name: "",
+          values: [{ id: randomUUID(), name: "x" }],
+        },
       ]).success,
     ).toBe(false);
   });

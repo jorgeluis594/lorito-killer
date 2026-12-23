@@ -721,7 +721,7 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
                         <Select
                           onValueChange={field.onChange}
                           defaultValue={field.value}
-                          disabled={!formStore.isNew}
+                          disabled={!formStore.isNew || groupMode}
                         >
                           <FormControl>
                             <SelectTrigger>

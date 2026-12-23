@@ -345,7 +345,9 @@ export default function VariantsSection({
 
       {draft && draft.current && live.length > 0 && (
         <div className="grid gap-1">
-          <Label>¿Qué combinación es el producto actual?</Label>
+          <Label htmlFor="current-combination">
+            ¿Qué combinación es el producto actual?
+          </Label>
           <Select
             value={
               live.find((row) => row.productId === draft.current!.productId)
@@ -353,7 +355,7 @@ export default function VariantsSection({
             }
             onValueChange={(ref) => onChange(chooseCurrentRow(draft, ref))}
           >
-            <SelectTrigger>
+            <SelectTrigger id="current-combination">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -472,7 +474,6 @@ export default function VariantsSection({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         aria-label={`Agregar ${item.label}`}
                         onClick={() => {
                           const added = addCombination(draft, item.combination);

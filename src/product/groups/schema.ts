@@ -14,10 +14,7 @@ const NameSchema = z
   .min(1)
   .max(PRODUCT_GROUP_LIMITS.nameLength);
 
-const IdSchema = z
-  .string()
-  .min(1)
-  .refine((id) => !id.includes("|"), "El id no puede contener |");
+const IdSchema = z.string().uuid();
 
 /** Hasta dos decimales; rechaza el exceso en lugar de redondearlo. */
 export const MoneySchema = z
