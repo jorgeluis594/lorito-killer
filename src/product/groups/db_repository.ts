@@ -114,7 +114,11 @@ const readState = async (
   tx: Prisma.TransactionClient,
   companyId: string,
   input: SaveProductGroupInput,
-): Promise<{ state: ProductGroupState; inherited: string | null }> => {
+): Promise<{
+  state: ProductGroupState;
+  /** Una variante existente (o el producto que se convierte): de ella heredan las nuevas. */
+  reference: { id: string; kitchenId: string | null } | null;
+}> => {
   const [lockedGroup] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "ProductGroup"
     WHERE id = ${input.groupId} AND "companyId" = ${companyId} FOR UPDATE`;
@@ -195,12 +199,19 @@ const readState = async (
           AND NOT (id = ANY(${requested}))`
     : [];
 
-  const inherited =
-    products.find((product) => product.groupId === input.groupId)?.kitchenId ??
+  const existing = new Set(
+    input.variants.filter((v) => v.kind === "existing").map((v) => v.productId),
+  );
+  const reference =
+    products.find((product) => product.groupId === input.groupId) ??
+    products.find((product) => existing.has(product.id)) ??
     null;
 
   return {
-    inherited,
+    reference: reference && {
+      id: reference.id,
+      kitchenId: reference.kitchenId,
+    },
     state: {
       group,
       products: products.map((product) => ({
@@ -239,7 +250,7 @@ export const saveProductGroup = async (
     return await basePrisma().$transaction(
       async (tx) => {
         stage = "read_state";
-        const { state, inherited } = await readState(tx, companyId, input);
+        const { state, reference } = await readState(tx, companyId, input);
 
         stage = "plan";
         const planned = planProductGroupSave(input, state);
@@ -258,7 +269,7 @@ export const saveProductGroup = async (
           (variant) => !variant.hidden,
         );
         const effectiveKitchen =
-          kitchenId !== undefined ? kitchenId : inherited;
+          kitchenId !== undefined ? kitchenId : reference?.kitchenId ?? null;
         if (visible && (kitchenId !== undefined || plan.creates.length > 0)) {
           try {
             await assertActiveKitchen(tx, companyId, effectiveKitchen);
@@ -377,8 +388,8 @@ export const saveProductGroup = async (
                 ? kitchenId
                   ? { kitchen: { connect: { id: kitchenId } } }
                   : {}
-                : inherited
-                  ? { kitchen: { connect: { id: inherited } } }
+                : reference?.kitchenId
+                  ? { kitchen: { connect: { id: reference.kitchenId } } }
                   : {}),
             },
           });
@@ -400,21 +411,33 @@ export const saveProductGroup = async (
         }
 
         stage = "modifiers";
+        // Sin lista no se toca ningún producto existente; las variantes nuevas
+        // copian la lista común de una variante existente o del producto convertido.
+        const sharedModifiers =
+          input.modifierIds === undefined && reference
+            ? (
+                await tx.productModifier.findMany({
+                  where: {
+                    productId: reference.id,
+                    companyId,
+                    modifier: { externalRef: null, active: true },
+                  },
+                  orderBy: { sortOrder: "asc" },
+                  select: { modifierId: true },
+                })
+              ).map((row) => row.modifierId)
+            : [];
         const assignTo =
           input.modifierIds !== undefined
             ? written
-            : plan.creates
-                .map((variant) => variant.productId)
-                .concat(
-                  plan.updates
-                    .map((variant) => variant.productId)
-                    .filter((id) => !previous.has(id)),
-                );
+            : sharedModifiers.length > 0
+              ? plan.creates.map((variant) => variant.productId)
+              : [];
         for (const productId of assignTo) {
           const assigned = await setProductModifiers(
             companyId,
             productId,
-            input.modifierIds ?? [],
+            input.modifierIds ?? sharedModifiers,
             tx,
           );
           if (!assigned.success) throw new GroupSaveRejected(assigned);

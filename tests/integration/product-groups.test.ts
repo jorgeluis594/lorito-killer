@@ -85,6 +85,7 @@ afterAll(async () => {
   await db().order.deleteMany({ where: { companyId } });
   await db().product.deleteMany({ where: { companyId } });
   await db().productGroup.deleteMany({ where: { companyId } });
+  await db().kitchen.deleteMany({ where: { companyId } });
   await db().company.deleteMany({ where: { id: companyId } });
   await db().$disconnect();
 });
@@ -660,6 +661,88 @@ describe("guardar un producto con variantes", () => {
       await db().productModifier.count({ where: { modifierId: modifier.id } }),
     ).toBe(100);
   }, 40_000);
+
+  const converted = async (extra: Record<string, unknown> = {}) => {
+    const original = randomUUID();
+    await db().product.create({
+      data: {
+        id: original,
+        companyId,
+        name: "Suelto a convertir",
+        price: 180,
+        stock: 4,
+        unitType: "UNIT",
+        description: "",
+        ...extra,
+      },
+    });
+    const o = [
+      { ...color, values: [{ id: rojo, name: "Rojo" }] },
+      { ...talla, values: options()[1].values },
+    ];
+    return {
+      original,
+      data: input({
+        options: o,
+        variants: [
+          {
+            kind: "existing",
+            productId: original,
+            valueIds: [rojo, t40],
+            sku: null,
+            price: 180,
+            purchasePrice: null,
+            hidden: false,
+          },
+          variant(rojo, t41),
+        ],
+      }),
+    };
+  };
+
+  test("convertir sin lista de modificadores conserva los del producto y las variantes nuevas los copian", async () => {
+    const modifier = await db().modifier.create({
+      data: { id: randomUUID(), companyId, name: `Cordones ${randomUUID()}` },
+    });
+    const { original, data } = await converted();
+    await db().productModifier.create({
+      data: { productId: original, modifierId: modifier.id, companyId },
+    });
+    await saved(data);
+    const rows = await productsOf(data.groupId);
+    expect(rows).toHaveLength(2);
+    for (const row of rows)
+      expect(row.modifiers.map((m) => m.modifierId)).toEqual([modifier.id]);
+  });
+
+  test("las variantes nuevas de una conversión toman el destino del producto convertido, también con un cajero", async () => {
+    const kitchen = await db().kitchen.create({
+      data: { companyId, name: `Bar ${randomUUID()}` },
+    });
+    session.user.role = "CASHIER";
+    try {
+      const { data } = await converted({ kitchenId: kitchen.id });
+      await saved(data);
+      const rows = await productsOf(data.groupId);
+      expect(rows).toHaveLength(2);
+      expect(rows.every((r) => r.kitchenId === kitchen.id)).toBe(true);
+    } finally {
+      session.user.role = "ADMIN";
+    }
+  });
+
+  test("un doble toque al crear deja un guardado y un aviso de producto ya creado", async () => {
+    const data = input();
+    const results = await Promise.all([
+      saveProductGroupAction(data),
+      saveProductGroupAction(data),
+    ]);
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    expect(results.find((r) => !r.success)).toMatchObject({
+      type: "ProductGroupExists",
+    });
+    expect(await productsOf(data.groupId)).toHaveLength(4);
+  });
 
   test("el repositorio guarda con el mismo resultado que la acción", async () => {
     const data = input();
