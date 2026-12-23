@@ -83,7 +83,7 @@ function customerPrefill(view: CollectibleOrderView) {
       : "DNI") as "DNI" | "RUC" | "CARNET_EXTRANJERIA",
     documentNumber: customer.documentNumber ?? "",
     legalName: customer.name ?? "",
-    address: "",
+    address: customer.address ?? "",
   };
 }
 
