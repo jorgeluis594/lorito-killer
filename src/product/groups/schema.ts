@@ -1,7 +1,18 @@
 import * as z from "zod";
 import { PhotoSchema } from "@/product/schema";
 
-const NameSchema = z.string().trim().min(1).max(30);
+export const PRODUCT_GROUP_LIMITS = {
+  options: 3,
+  valuesPerOption: 30,
+  variants: 100,
+  nameLength: 30,
+} as const;
+
+const NameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PRODUCT_GROUP_LIMITS.nameLength);
 
 const IdSchema = z
   .string()
@@ -35,11 +46,11 @@ export const ProductGroupOptionsSchema = z
       values: z
         .array(z.object({ id: IdSchema, name: NameSchema }))
         .min(1)
-        .max(30),
+        .max(PRODUCT_GROUP_LIMITS.valuesPerOption),
     }),
   )
   .min(1)
-  .max(3);
+  .max(PRODUCT_GROUP_LIMITS.options);
 
 const VariantBase = {
   productId: z.string().uuid(),
@@ -76,7 +87,7 @@ export const SaveProductGroupSchema = z.object({
       ]),
     )
     .min(1)
-    .max(100),
+    .max(PRODUCT_GROUP_LIMITS.variants),
   deletedProductIds: z.array(z.string().uuid()),
 });
 
