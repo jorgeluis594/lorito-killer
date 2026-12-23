@@ -881,7 +881,11 @@ describe("guardar un producto con variantes", () => {
       const [modA, modB] = await Promise.all(
         ["A", "B"].map((name) =>
           db().modifier.create({
-            data: { id: randomUUID(), companyId, name: `${name} ${randomUUID()}` },
+            data: {
+              id: randomUUID(),
+              companyId,
+              name: `${name} ${randomUUID()}`,
+            },
           }),
         ),
       );
@@ -943,7 +947,10 @@ describe("guardar un producto con variantes", () => {
     test("rechaza vincular un producto que ya es variante, con el nombre de su producto", async () => {
       const { data } = await linkedData({}, ids.variant);
       const res = await saveProductGroupAction(data);
-      expect(res).toMatchObject({ success: false, type: "ProductGroupInvalid" });
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
       expect(!res.success && res.rows?.[0]).toMatchObject({
         productId: ids.variant,
         message: "Este producto ya es variante de Adidas F50 Club",
@@ -986,7 +993,10 @@ describe("guardar un producto con variantes", () => {
       const { data } = await created();
       const parent = await pack(data.variants[1].productId);
       const res = await setProductGroupHiddenAction(data.groupId, true);
-      expect(res).toMatchObject({ success: false, type: "ProductGroupInvalid" });
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
       expect(!res.success && res.rows?.[0]).toMatchObject({
         productId: data.variants[1].productId,
         field: "hidden",
@@ -1015,7 +1025,12 @@ describe("guardar un producto con variantes", () => {
         type: "KitchenConfigurationRequired",
       });
       expect((await rowsOf(data.groupId)).every((r) => r.hidden)).toBe(true);
-      const free = await setProductGroupHidden(companyId, data.groupId, false, null);
+      const free = await setProductGroupHidden(
+        companyId,
+        data.groupId,
+        false,
+        null,
+      );
       expect(free.success).toBe(true);
       expect((await rowsOf(data.groupId)).every((r) => !r.hidden)).toBe(true);
     });
@@ -1026,7 +1041,10 @@ describe("guardar un producto con variantes", () => {
       const stale = await saveProductGroupAction({
         ...data,
         expectedUpdatedAt: result.updatedAt.toISOString(),
-        variants: data.variants.map((v) => ({ ...v, kind: "existing" as const })),
+        variants: data.variants.map((v) => ({
+          ...v,
+          kind: "existing" as const,
+        })),
       });
       expect(stale).toMatchObject({
         success: false,
@@ -1037,7 +1055,10 @@ describe("guardar un producto con variantes", () => {
     test("separar las variantes conserva nombre, stock, código y ventas", async () => {
       const data = input({
         variants: [
-          variant(rojo, t40, { initialStock: 3, sku: `SEP${randomUUID().slice(0, 6)}` }),
+          variant(rojo, t40, {
+            initialStock: 3,
+            sku: `SEP${randomUUID().slice(0, 6)}`,
+          }),
           variant(rojo, t41, { initialStock: 1 }),
           variant(negro, t40),
           variant(negro, t41),
@@ -1088,9 +1109,7 @@ describe("guardar un producto con variantes", () => {
         session.user.companyId = previous;
       }
       expect(await rowsOf(data.groupId)).toHaveLength(4);
-      expect(
-        (await ungroupProductsAction(randomUUID())).success,
-      ).toBe(false);
+      expect((await ungroupProductsAction(randomUUID())).success).toBe(false);
     });
 
     test("elimina el producto y todas sus variantes cuando ninguna lo impide", async () => {
@@ -1116,7 +1135,10 @@ describe("guardar un producto con variantes", () => {
       await sell(data.variants[0].productId);
       await pack(data.variants[2].productId);
       const res = await deleteProductGroupAction(data.groupId);
-      expect(res).toMatchObject({ success: false, type: "ProductGroupInvalid" });
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
       const rows = (!res.success && res.rows) || [];
       expect(rows.map((r) => [r.productId, r.field]).sort()).toEqual(
         [
@@ -1125,9 +1147,9 @@ describe("guardar un producto con variantes", () => {
           [data.variants[2].productId, "delete"],
         ].sort(),
       );
-      expect(rows.find((r) => r.productId === data.variants[0].productId)?.message).toBe(
-        "Rojo / 40 ya tiene ventas. Puedes ocultarla",
-      );
+      expect(
+        rows.find((r) => r.productId === data.variants[0].productId)?.message,
+      ).toBe("Rojo / 40 ya tiene ventas. Puedes ocultarla");
       expect(await rowsOf(data.groupId)).toHaveLength(4);
     });
 
@@ -1147,7 +1169,9 @@ describe("guardar un producto con variantes", () => {
       });
       expect(res).toMatchObject({ success: true, data: { deleted: 2 } });
       const group = await findProductGroupOptions(data.groupId);
-      expect(group[0].values.map((v: { name: string }) => v.name)).toEqual(["Rojo"]);
+      expect(group[0].values.map((v: { name: string }) => v.name)).toEqual([
+        "Rojo",
+      ]);
     });
 
     test("quitar un valor guardado con una variante vendida rechaza todo y marca la fila", async () => {
@@ -1165,7 +1189,10 @@ describe("guardar un producto con variantes", () => {
         variants: keep.map((v) => ({ ...v, kind: "existing" as const })),
         deletedProductIds: drop.map((v) => v.productId),
       });
-      expect(res).toMatchObject({ success: false, type: "ProductGroupInvalid" });
+      expect(res).toMatchObject({
+        success: false,
+        type: "ProductGroupInvalid",
+      });
       expect(!res.success && res.rows).toEqual([
         {
           productId: data.variants[2].productId,
@@ -1183,7 +1210,9 @@ describe("guardar un producto con variantes", () => {
         expect(
           (await setProductGroupHiddenAction(a.data.groupId, true)).success,
         ).toBe(true);
-        expect((await ungroupProductsAction(b.data.groupId)).success).toBe(true);
+        expect((await ungroupProductsAction(b.data.groupId)).success).toBe(
+          true,
+        );
         expect((await deleteProductGroupAction(c.data.groupId)).success).toBe(
           true,
         );
@@ -1205,13 +1234,14 @@ describe("guardar un producto con variantes", () => {
 });
 
 const findProductGroupOptions = async (groupId: string) =>
-  (
-    await db().productGroup.findUniqueOrThrow({ where: { id: groupId } })
-  ).options as { values: { name: string }[] }[];
+  (await db().productGroup.findUniqueOrThrow({ where: { id: groupId } }))
+    .options as { values: { name: string }[] }[];
 
 describe("eliminar un producto suelto", () => {
   test("no elimina una variante ni un producto de otra empresa", async () => {
-    const before = await db().product.findUnique({ where: { id: ids.variant } });
+    const before = await db().product.findUnique({
+      where: { id: ids.variant },
+    });
     const grouped = await find(ids.variant, companyId);
     if (!grouped.success) throw new Error(grouped.message);
     expect((await deleteProduct(grouped.data)).success).toBe(false);

@@ -12,6 +12,7 @@ import {
 } from "@/shared/components/ui/tooltip";
 import { Badge } from "@/shared/components/ui/badge";
 import type { CatalogEntry } from "@/product/groups/types";
+import { GroupActions } from "@/product/groups/components/group-actions";
 import { summarizeVariants } from "@/product/groups/use-cases/group-summary";
 
 const HiddenProductNameCell = ({
@@ -200,9 +201,12 @@ export const columns: TableColumn<CatalogEntry>[] = [
     id: "actions",
     header: <span className="sr-only">Acciones</span>,
     align: "right",
-    // Las acciones de un producto con variantes llegan en otra tarea.
     cell: (entry) =>
-      entry.kind === "product" ? <CellAction product={entry.product} /> : null,
+      entry.kind === "product" ? (
+        <CellAction product={entry.product} />
+      ) : (
+        <GroupActions group={entry.group} variants={entry.variants} />
+      ),
     mobile: "actions",
   },
 ];

@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/shared/components/ui/select";
 import OptionEditor from "@/product/groups/components/option-editor";
+import LinkExistingProduct from "@/product/groups/components/link-existing-product";
 import {
   applyOptionBuffer,
   bufferChanged,
@@ -29,10 +30,14 @@ import {
   applyToAll,
   chooseCurrentRow,
   createDraft,
+  linkExisting,
   liveRows,
+  pendingDeletions,
   removalBlock,
   removeOption,
   removeRow,
+  removeSavedRow,
+  restoreRow,
   rowLabel,
   setRow,
   uncreatedCombinations,
@@ -41,6 +46,7 @@ import {
   variantCounter,
   type EditorBase,
   type EditorDraft,
+  type EditFailureReason,
   type EditorRow,
 } from "@/product/groups/use-cases/variant-draft";
 
@@ -58,18 +64,30 @@ type Props = {
 
 const money = (value: number | null) => (value ? String(value) : "");
 
+const REFUSAL: Partial<Record<EditFailureReason, string>> = {
+  SAVED_WITH_STOCK:
+    "todavía tiene stock. Ajusta el stock a 0 en Ajustes de stock o puedes ocultarla.",
+  LAST_VARIANT:
+    "es la única variante. Para quitar el producto usa Eliminar en la lista de Productos.",
+};
+
 function VariantRow({
   draft,
   row,
   error,
+  linkable,
   onChange,
 }: {
   draft: EditorDraft;
   row: EditorRow;
   error?: string;
+  /** Hay un producto o un grupo guardado desde el que vincular otros. */
+  linkable: boolean;
   onChange: (draft: EditorDraft) => void;
 }) {
+  const [refusal, setRefusal] = useState<EditFailureReason | null>(null);
   const label = rowLabel(draft, row);
+  const isCurrent = draft.current?.productId === row.productId;
   const patch = (value: Parameters<typeof setRow>[2]) =>
     onChange(setRow(draft, row.ref, value));
   // El producto que se convierte no se quita: perdería su lugar en el grupo.
@@ -86,11 +104,13 @@ function VariantRow({
         {!row.saved && row.kind === "new" && draft.saved && (
           <Badge variant="secondary">Nueva</Badge>
         )}
-        {!row.saved &&
-          row.kind === "existing" &&
-          draft.current?.productId === row.productId && (
-            <Badge variant="secondary">Este producto</Badge>
-          )}
+        {!row.saved && row.kind === "existing" && isCurrent && (
+          <Badge variant="secondary">Este producto</Badge>
+        )}
+        {!row.saved && row.kind === "existing" && !isCurrent && (
+          <Badge variant="secondary">Vinculado</Badge>
+        )}
+        {row.hidden && <Badge variant="outline">Oculta</Badge>}
       </div>
       <Label className="grid gap-1">
         <span className="font-normal sm:sr-only">
@@ -156,13 +176,59 @@ function VariantRow({
             variant="ghost"
             size="icon"
             className="size-11"
-            aria-label={`Quitar ${label}`}
+            aria-label={`Quitar la combinación ${label}`}
             onClick={() => onChange(removed.data)}
           >
             <Trash2 aria-hidden="true" className="h-4 w-4" />
           </Button>
         )}
       </div>
+      {!row.saved && row.kind === "new" && linkable && (
+        <div className="sm:col-span-full sm:max-w-xs">
+          <LinkExistingProduct
+            skipProductIds={draft.rows.map((other) => other.productId)}
+            onSelect={(product) => {
+              const linked = linkExisting(draft, row.ref, product);
+              if (linked.success) onChange(linked.data);
+            }}
+          />
+        </div>
+      )}
+      {row.saved && (
+        <div className="flex flex-wrap gap-2 sm:col-span-full">
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={`${row.hidden ? "Desocultar" : "Ocultar"} ${label}`}
+            onClick={() =>
+              onChange(setRow(draft, row.ref, { hidden: !row.hidden }))
+            }
+          >
+            {row.hidden ? "Desocultar" : "Ocultar"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={`Eliminar ${label}`}
+            onClick={() => {
+              const removed = removeSavedRow(draft, row.ref);
+              if (removed.success) onChange(removed.data);
+              else setRefusal(removed.error.code);
+            }}
+          >
+            <Trash2 aria-hidden="true" className="mr-2 h-4 w-4" />
+            Eliminar
+          </Button>
+        </div>
+      )}
+      {refusal && REFUSAL[refusal] && (
+        <p
+          role="alert"
+          className="text-sm font-medium text-destructive sm:col-span-full"
+        >
+          {label} {REFUSAL[refusal]}
+        </p>
+      )}
       {error && (
         <p
           role="alert"
@@ -201,7 +267,16 @@ export default function VariantsSection({
   for (const option of working.options) {
     for (const value of option.values) {
       const block = removalBlock(working, value.id);
-      if (block === "saved") lockedValues.set(value.id, null);
+      if (block === "stock")
+        lockedValues.set(
+          value.id,
+          "Una de sus variantes todavía tiene stock. Ajusta el stock a 0 en Ajustes de stock o puedes ocultarla.",
+        );
+      if (block === "last")
+        lockedValues.set(
+          value.id,
+          "Es el único valor con variantes: el producto necesita al menos una.",
+        );
       if (block === "current")
         lockedValues.set(
           value.id,
@@ -237,6 +312,7 @@ export default function VariantsSection({
   };
 
   const live = draft ? liveRows(draft) : [];
+  const pending = draft ? pendingDeletions(draft) : [];
   const counter = draft ? variantCounter(draft) : null;
   const uncreated = draft ? uncreatedCount(draft) : 0;
   const maxReached =
@@ -454,10 +530,83 @@ export default function VariantsSection({
                 draft={draft}
                 row={row}
                 error={rowErrors[row.productId]}
+                linkable={draft.saved || draft.current !== null}
                 onChange={onChange}
               />
             ))}
           </ul>
+
+          {draft.rows.some(
+            (row) =>
+              !row.saved &&
+              row.kind === "existing" &&
+              row.productId !== draft.current?.productId,
+          ) && (
+            <Alert>
+              <AlertDescription>
+                Los productos vinculados tomarán la categoría, la descripción y
+                los modificadores de esta ficha
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {pending.length > 0 && (
+            <div className="grid gap-2">
+              <h4 className="text-sm font-bold">Se eliminarán al guardar</h4>
+              <ul className="grid gap-2">
+                {pending.map((row) => {
+                  const label = rowLabel(draft, row);
+                  const error = rowErrors[row.productId];
+                  return (
+                    <li
+                      key={row.ref}
+                      className={`grid gap-2 rounded-container border p-3 ${error ? "border-destructive" : ""}`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="break-words font-bold line-through">
+                          {label}
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {error && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              aria-label={`Ocultar ${label} en lugar de eliminarla`}
+                              onClick={() =>
+                                onChange(
+                                  setRow(restoreRow(draft, row.ref), row.ref, {
+                                    hidden: true,
+                                  }),
+                                )
+                              }
+                            >
+                              Ocultar
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            aria-label={`Deshacer eliminar ${label}`}
+                            onClick={() => onChange(restoreRow(draft, row.ref))}
+                          >
+                            Deshacer
+                          </Button>
+                        </div>
+                      </div>
+                      {error && (
+                        <p
+                          role="alert"
+                          className="text-sm font-medium text-destructive"
+                        >
+                          {error}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
           {uncreated > 0 && (
             <div className="grid gap-2">

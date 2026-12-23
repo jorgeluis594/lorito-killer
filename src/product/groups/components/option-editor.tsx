@@ -194,7 +194,7 @@ export default function OptionEditor({
                       type="button"
                       variant="ghost"
                       className="min-h-11 shrink-0"
-                      aria-label={`Quitar ${value.text || `valor ${index + 1}`}`}
+                      aria-label={`Quitar el valor ${value.text || index + 1}`}
                       onClick={() =>
                         setValues(values.filter((v) => v.id !== value.id))
                       }

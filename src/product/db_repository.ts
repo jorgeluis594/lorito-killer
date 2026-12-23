@@ -529,9 +529,7 @@ const createWithModifiers = async (
   }
 };
 
-export const create = async (
-  input: Product,
-): Promise<response<Product>> => {
+export const create = async (input: Product): Promise<response<Product>> => {
   // `modifierIds` no es columna: se aparta antes de escribir el producto.
   const { modifierIds, ...product } = input;
   let response: response<Product>;
@@ -849,7 +847,8 @@ export const update = async (input: Product): Promise<response<Product>> => {
       success: false,
       message:
         error instanceof Error ? error.message : "Error interno del servidor",
-      ...(state.reactivating && error instanceof KitchenConfigurationRequiredError
+      ...(state.reactivating &&
+      error instanceof KitchenConfigurationRequiredError
         ? { type: "KitchenConfigurationRequired" as const }
         : {}),
     };

@@ -30,6 +30,10 @@ export interface ProductSelectorProps<T extends ProductType | undefined> {
   onClick?: () => void;
   skipProductIds?: string[];
   productType?: T;
+  /** Descarta los resultados que no cumplen. */
+  accept?: (product: InferProductType<T>) => boolean;
+  /** Texto del botón sin producto elegido. */
+  placeholder?: string;
 }
 
 export default function ProductSelector<T extends ProductType | undefined>({
@@ -38,6 +42,8 @@ export default function ProductSelector<T extends ProductType | undefined>({
   onClick,
   productType,
   skipProductIds = [],
+  accept,
+  placeholder = "Seleccione un producto",
 }: ProductSelectorProps<T>) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -60,7 +66,11 @@ export default function ProductSelector<T extends ProductType | undefined>({
     const response = await getMany(params);
 
     if (response.success) {
-      setProducts(response.data.filter((p) => !setSkipProductIds.has(p.id!)));
+      setProducts(
+        response.data.filter(
+          (p) => !setSkipProductIds.has(p.id!) && (!accept || accept(p)),
+        ),
+      );
     } else {
       toast({
         title: "Error",
@@ -96,7 +106,7 @@ export default function ProductSelector<T extends ProductType | undefined>({
             aria-expanded={open}
             className={`w-full justify-between ${value && onClick ? "pr-10" : ""}`}
           >
-            {value ? value.name : "Seleccione un producto"}
+            {value ? value.name : placeholder}
             {value && onClick ? null : (
               <CaretSortIcon className="ml-2 h-4 w-4 shrink-0 opacity-50" />
             )}

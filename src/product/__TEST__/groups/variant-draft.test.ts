@@ -629,13 +629,19 @@ describe("ciclo de vida de las variantes guardadas", () => {
   test("restaurar una variante marcada la devuelve y ocultarla en su lugar la deja oculta", () => {
     const { group, variants, draft } = savedGroup();
     const marked = ok(removeSavedRow(draft, variants[0].id!));
-    const restored = setRow(restoreRow(marked, variants[0].id!), variants[0].id!, {
-      hidden: true,
-    });
+    const restored = setRow(
+      restoreRow(marked, variants[0].id!),
+      variants[0].id!,
+      {
+        hidden: true,
+      },
+    );
     expect(liveRows(restored)).toHaveLength(4);
     const input = buildSaveInput(restored, saveMeta(group));
     expect(input.deletedProductIds).toEqual([]);
-    expect(input.variants.find((v) => v.productId === variants[0].id)).toMatchObject({
+    expect(
+      input.variants.find((v) => v.productId === variants[0].id),
+    ).toMatchObject({
       kind: "existing",
       hidden: true,
     });
@@ -645,9 +651,16 @@ describe("ciclo de vida de las variantes guardadas", () => {
     const { group, variants, draft } = savedGroup();
     const hidden = setRow(draft, variants[2].id!, { hidden: true });
     const input = buildSaveInput(hidden, saveMeta(group));
-    expect(input.variants.map((v) => v.hidden)).toEqual([false, false, true, false]);
+    expect(input.variants.map((v) => v.hidden)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
     const shown = setRow(hidden, variants[2].id!, { hidden: false });
-    expect(buildSaveInput(shown, saveMeta(group)).variants.every((v) => !v.hidden)).toBe(true);
+    expect(
+      buildSaveInput(shown, saveMeta(group)).variants.every((v) => !v.hidden),
+    ).toBe(true);
   });
 
   test("quitar un valor guardado marca sus variantes y deja de enviarse en las opciones", () => {
@@ -677,7 +690,17 @@ describe("ciclo de vida de las variantes guardadas", () => {
 
   test("no se quita el valor guardado que dejaría al producto sin variantes", () => {
     const { draft, variants } = savedGroup();
-    const solo = ok(removeSavedRow(ok(removeSavedRow(ok(removeSavedRow(draft, variants[0].id!)), variants[1].id!)), variants[2].id!));
+    const solo = ok(
+      removeSavedRow(
+        ok(
+          removeSavedRow(
+            ok(removeSavedRow(draft, variants[0].id!)),
+            variants[1].id!,
+          ),
+        ),
+        variants[2].id!,
+      ),
+    );
     const negro = draft.options[0].values[1];
     expect(removalBlock(solo, negro.id)).toBe("last");
     expect(removeValue(solo, negro.id)).toEqual({

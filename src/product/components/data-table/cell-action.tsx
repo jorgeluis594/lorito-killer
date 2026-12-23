@@ -28,16 +28,7 @@ import { useUserSession } from "@/lib/use-user-session";
 import { hideProduct, unhideProduct } from "@/product/actions";
 import { getKitchenOptions } from "@/kitchen/actions";
 import type { KitchenOption } from "@/kitchen/types";
-import { Modal } from "@/shared/components/ui/modal";
-import { Label } from "@/shared/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/components/ui/select";
+import { UnhideKitchenModal } from "@/product/components/data-table/unhide-kitchen-modal";
 
 interface CellActionProps {
   product: Product;
@@ -49,7 +40,6 @@ export const CellAction: React.FC<CellActionProps> = ({ product }) => {
   const [movementStockModalOpen, setMovementStockModalOpen] = useState(false);
   const [kitchenModalOpen, setKitchenModalOpen] = useState(false);
   const [kitchens, setKitchens] = useState<KitchenOption[]>([]);
-  const [selectedKitchen, setSelectedKitchen] = useState("UNASSIGNED");
   const [targetMovementProduct, setTargetMovementProduct] =
     useState<SingleProduct | null>(null);
   const setProduct = useProductFormStore((store) => store.setProduct);
@@ -114,7 +104,6 @@ export const CellAction: React.FC<CellActionProps> = ({ product }) => {
         const kitchenResponse = await getKitchenOptions();
         if (kitchenResponse.success) {
           setKitchens(kitchenResponse.data);
-          setSelectedKitchen("UNASSIGNED");
           setKitchenModalOpen(true);
           return;
         }
@@ -138,12 +127,9 @@ export const CellAction: React.FC<CellActionProps> = ({ product }) => {
     router.refresh();
   };
 
-  const onConfirmUnhideProduct = async () => {
+  const onConfirmUnhideProduct = async (kitchenId: string | null) => {
     setLoading(true);
-    const response = await unhideProduct(
-      product.id!,
-      selectedKitchen === "UNASSIGNED" ? null : selectedKitchen,
-    );
+    const response = await unhideProduct(product.id!, kitchenId);
     setLoading(false);
     if (!response.success) {
       toast({
@@ -200,45 +186,14 @@ export const CellAction: React.FC<CellActionProps> = ({ product }) => {
           <span className="font-semibold">{targetMovementProduct?.name}</span>
         </>
       </AlertModal>
-      <Modal
-        title="Destino de preparación"
-        description="Elige una Kitchen activa o deja el producto sin Kitchen."
+      <UnhideKitchenModal
         isOpen={kitchenModalOpen}
+        id={product.id!}
+        kitchens={kitchens}
+        loading={loading}
         onClose={() => setKitchenModalOpen(false)}
-      >
-        <div className="flex flex-col gap-4 pt-2">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor={`kitchen-${product.id}`}>Kitchen</Label>
-            <Select value={selectedKitchen} onValueChange={setSelectedKitchen}>
-              <SelectTrigger id={`kitchen-${product.id}`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="UNASSIGNED">Sin cocina</SelectItem>
-                  {kitchens.map((kitchen) => (
-                    <SelectItem key={kitchen.id} value={kitchen.id}>
-                      {kitchen.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button
-              disabled={loading}
-              variant="outline"
-              onClick={() => setKitchenModalOpen(false)}
-            >
-              Cancelar
-            </Button>
-            <Button disabled={loading} onClick={onConfirmUnhideProduct}>
-              Desocultar
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        onConfirm={onConfirmUnhideProduct}
+      />
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon">
