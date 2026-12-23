@@ -59,16 +59,13 @@ export function VariantSelectorBody({
   const missing = group.options.find((option) => !chosen[option.id]);
   const shown = selected ?? variants.find((variant) => !variant.hidden);
 
+  // Tocar el valor elegido lo suelta, así se llega a cualquier variante; una
+  // opción con un solo valor siempre queda elegida.
   const choose = (optionId: string, valueId: string) => {
-    if (!valueId) return;
-    const next = { ...chosen, [optionId]: valueId };
-    // Lo elegido en otra opción que dejó de existir con este valor se suelta.
-    const now = selectableValues(group.options, variants, next);
-    for (const option of group.options) {
-      if (option.id !== optionId && !now[option.id].includes(next[option.id])) {
-        delete next[option.id];
-      }
-    }
+    if (!valueId && offered[optionId].length === 1) return;
+    const next = { ...chosen };
+    if (valueId) next[optionId] = valueId;
+    else delete next[optionId];
     setChosen(next);
   };
 

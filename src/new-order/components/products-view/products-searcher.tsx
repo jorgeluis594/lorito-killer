@@ -110,15 +110,26 @@ export default function ProductsSearcher({
         ?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  function finishAdding(product: Product, resetSearch = true) {
+  function finishAdding(
+    product: Product,
+    resetSearch = true,
+    fromVariant = false,
+  ) {
     setAnnouncement(`${product.name} agregado a la venta`);
     if (!resetSearch) return;
     setSearch("");
     setActive(-1);
     input.current?.focus();
+    // Tras los modificadores de una variante, el diálogo de modificadores
+    // devuelve el foco a un botón que ya no existe: se vuelve a llevar al buscador.
+    if (fromVariant) setTimeout(() => input.current?.focus(), 50);
   }
 
-  function selectProduct(product: Product, resetSearch = true) {
+  function selectProduct(
+    product: Product,
+    resetSearch = true,
+    fromVariant = false,
+  ) {
     const entry = productEntry(
       saleModifiers.status,
       saleModifiers.catalog,
@@ -127,7 +138,9 @@ export default function ProductsSearcher({
     // Con algo que elegir, o sin saber aún qué hay: el selector. Nunca se
     // agrega sin los modificadores obligatorios.
     if (entry === "selector" || entry === "wait") {
-      onOpenSelector(product, () => finishAdding(product, resetSearch));
+      onOpenSelector(product, () =>
+        finishAdding(product, resetSearch, fromVariant),
+      );
       return;
     }
 
@@ -140,7 +153,9 @@ export default function ProductsSearcher({
         alwaysIncludedSelections(modifiers),
       );
       if (!priced.success) {
-        onOpenSelector(product, () => finishAdding(product, resetSearch));
+        onOpenSelector(product, () =>
+          finishAdding(product, resetSearch, fromVariant),
+        );
         return;
       }
       line = { ...priced.data, notes: null };
@@ -169,7 +184,8 @@ export default function ProductsSearcher({
       return;
     }
     // Con una sola variante visible no hay nada que elegir.
-    if (entry.variants.length === 1) selectProduct(entry.variants[0]);
+    if (entry.variants.length === 1)
+      selectProduct(entry.variants[0], true, true);
     else setVariantTarget({ entry, row });
   }
 
@@ -429,7 +445,7 @@ export default function ProductsSearcher({
           }}
           onConfirm={(variant) => {
             setVariantTarget(null);
-            selectProduct(variant);
+            selectProduct(variant, true, true);
           }}
         />
       )}

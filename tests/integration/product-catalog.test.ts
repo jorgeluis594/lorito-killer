@@ -471,6 +471,63 @@ describe("catálogo agrupado", () => {
   });
 });
 
+describe("empresa sin grupos", () => {
+  const plainCompanyId = randomUUID();
+  const plain = [
+    ["Camisa azul", 7],
+    ["Camisa roja", 3],
+    ["Camisa verde", 11],
+    ["Pantalón azul", 5],
+    ["Zapato negro", 1],
+  ] as const;
+
+  beforeAll(async () => {
+    await db().company.create({
+      data: {
+        id: plainCompanyId,
+        address: "QA",
+        name: `CAT-plain ${randomUUID()}`,
+      },
+    });
+    await db().product.createMany({
+      data: plain.map(([name, stock]) => ({
+        companyId: plainCompanyId,
+        name,
+        price: 10,
+        stock,
+        ...base,
+      })),
+    });
+  });
+
+  afterAll(async () => {
+    await db().product.deleteMany({ where: { companyId: plainCompanyId } });
+    await db().company.delete({ where: { id: plainCompanyId } });
+  });
+
+  test("el catálogo devuelve los mismos productos y en el mismo orden que la lista sin agrupar", async () => {
+    const cases = [
+      { sortBy: { name: "asc" as const } },
+      { sortBy: { stock: "asc" as const } },
+      { sortBy: { name: "asc" as const }, q: "camisa" },
+      { sortBy: { stock: "asc" as const }, q: "azul" },
+    ];
+    for (const params of cases) {
+      const flat = await getMany({ companyId: plainCompanyId, ...params });
+      const catalog = await getCatalogEntries({
+        companyId: plainCompanyId,
+        ...params,
+      });
+      if (!flat.success || !catalog.success) throw new Error("falló");
+      expect(flat.data.length).toBeGreaterThan(0);
+      expect(catalog.data.every((entry) => entry.kind === "product")).toBe(
+        true,
+      );
+      expect(catalog.data.map(keyOf)).toEqual(flat.data.map((p) => p.id));
+    }
+  });
+});
+
 describe("venta de una variante", () => {
   let f: RestaurantFixture;
   const saleGroupId = randomUUID();

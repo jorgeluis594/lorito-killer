@@ -112,4 +112,15 @@ describe("VariantSelector", () => {
     const html = render({ variants: [variants[0], variants[1], hidden] });
     expect(html).not.toContain(">Negro<");
   });
+
+  test("lo elegido sigue habilitado para poder soltarlo", () => {
+    const html = render({
+      variants: [variants[0], variants[1], variants[2]],
+      initialChosen: { color: "rojo", talla: "40" },
+    });
+    // Rojo y 40 elegidos y pulsables; Negro queda deshabilitado.
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Rojo</);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>40</);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Negro</);
+  });
 });

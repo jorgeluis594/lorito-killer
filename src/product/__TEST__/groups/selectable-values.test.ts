@@ -77,6 +77,23 @@ describe("selectableValues", () => {
   });
 });
 
+describe("grupo con combinaciones faltantes", () => {
+  test("desde Rojo y 40 se llega a Negro / 42 soltando lo elegido", () => {
+    // Con Rojo y 40 elegidos, Negro y 42 están deshabilitados.
+    const stuck = { color: "rojo", talla: "40" };
+    const offered = selectableValues(options, variants, stuck);
+    expect(offered.color).toEqual(["rojo"]);
+    expect(offered.talla).toEqual(["40", "41"]);
+    // Soltar los dos valores (tocarlos de nuevo) libera la combinación.
+    expect(selectableValues(options, variants, {}).color).toContain("negro");
+    const next = { color: "negro" };
+    expect(selectableValues(options, variants, next).talla).toEqual(["42"]);
+    expect(findChosenVariant(options, variants, { ...next, talla: "42" })).toBe(
+      variants[2],
+    );
+  });
+});
+
 describe("findChosenVariant", () => {
   test("devuelve la variante de la combinación completa", () => {
     expect(
