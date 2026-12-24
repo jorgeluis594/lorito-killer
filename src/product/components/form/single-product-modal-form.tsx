@@ -15,7 +15,7 @@ import {
 } from "@/shared/components/ui/sheet";
 import * as z from "zod";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import {
@@ -62,8 +62,42 @@ import ProductModifiersField from "@/product/components/form/product-modifiers-f
 import { useProductModifiers } from "@/product/components/form/use-product-modifiers";
 import CategoriesModal from "@/category/components/category-list-model/category-modal";
 import { HelpTooltip } from "@/shared/components/ui/help-tooltip";
+import { Alert, AlertDescription } from "@/shared/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/shared/components/ui/alert-dialog";
+import VariantsSection from "@/product/groups/components/variants-section";
+import {
+  getProductGroupAction,
+  saveProductGroupAction,
+} from "@/product/groups/actions";
+import {
+  buildSaveInput,
+  draftFromGroup,
+  liveRows,
+  rowIssues,
+  type EditorDraft,
+} from "@/product/groups/use-cases/variant-draft";
 
 type ProductFormValues = z.infer<typeof SingleProductSchema>;
+
+/** Con opciones, precio, cantidad y código viven en cada variante, no en la ficha. */
+const GroupHeaderSchema = SingleProductSchema.pick({
+  companyId: true,
+  kitchenId: true,
+  name: true,
+  description: true,
+  categories: true,
+  photos: true,
+  unitType: true,
+});
 
 const getEmptyProductFormValues = (companyId?: string): ProductFormValues => ({
   ...EMPTY_SINGLE_PRODUCT,
@@ -100,6 +134,14 @@ const transformToProduct = (
   return product;
 };
 
+const photoOf = ({ name, size, key, type, url }: Photo): Photo => ({
+  name,
+  size,
+  key,
+  type,
+  url,
+});
+
 interface ProductFormProps {
   onActionPerformed: () => void;
 }
@@ -122,8 +164,28 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
   const { createdAt, updatedAt, ...productData } =
     (formStore.product as SingleProduct) || {};
 
+  const [draft, setDraft] = useState<EditorDraft | null>(null);
+  const initialDraft = useRef<EditorDraft | null>(null);
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  const [changed, setChanged] = useState(false);
+  const changedNotice = useRef<HTMLDivElement>(null);
+  const [photoTouched, setPhotoTouched] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const newGroupId = useRef(crypto.randomUUID());
+  const groupMode = draft !== null;
+  const groupModeRef = useRef(groupMode);
+  groupModeRef.current = groupMode;
+  const deferred = formStore.isNew || groupMode;
+
   const form = useForm<ProductFormValues>({
-    resolver: zodResolver(SingleProductSchema),
+    resolver: (values, context, options) =>
+      (groupModeRef.current
+        ? zodResolver(GroupHeaderSchema)
+        : zodResolver(SingleProductSchema))(
+        values as never,
+        context,
+        options as never,
+      ) as never,
     defaultValues: formStore.isNew
       ? getEmptyProductFormValues(user?.companyId)
       : productData || EMPTY_SINGLE_PRODUCT,
@@ -136,7 +198,15 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
 
   const resetForm = () => {
     form.reset(getEmptyProductFormValues(user?.companyId));
+    setDraft(null);
+    initialDraft.current = null;
+    setRowErrors({});
+    setChanged(false);
+    setPhotoTouched(false);
+    newGroupId.current = crypto.randomUUID();
   };
+
+  const variantsDirty = draft !== initialDraft.current;
 
   const productSku = form.watch("sku");
 
@@ -160,6 +230,12 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
 
   const skuDebounce = debounce(skuSearch, 200);
 
+  // El aviso se monta arriba del formulario: se trae a la vista y recibe el foco
+  // para que también se anuncie cuando se guarda desde el final.
+  useEffect(() => {
+    if (changed) changedNotice.current?.focus();
+  }, [changed]);
+
   useEffect(() => {
     skuDebounce(productSku!).catch((error) => console.error("Error", error));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -168,11 +244,22 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
   useEffect(() => {
     if (!formStore.open) return;
 
+    const detail = formStore.group;
+    const initial = detail
+      ? draftFromGroup(detail.group, detail.variants)
+      : null;
+    initialDraft.current = initial;
+    setDraft(initial);
+    setRowErrors({});
+    setChanged(false);
+    setPhotoTouched(false);
+
     if (formStore.isNew) {
       resetForm();
     } else {
       form.reset({
         ...productData,
+        name: detail ? detail.group.name : productData.name,
         targetMovementProductId:
           productData.stockConfig && productData.stockConfig.productId,
         targetMovementProductQuantity:
@@ -180,9 +267,125 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formStore.open, formStore.isNew, formStore.product, user?.companyId]);
+  }, [
+    formStore.open,
+    formStore.isNew,
+    formStore.product,
+    formStore.group,
+    user?.companyId,
+  ]);
+
+  const reloadGroup = async () => {
+    if (!formStore.group) return;
+    const res = await getProductGroupAction(formStore.group.group.id);
+    if (res.success) formStore.setGroup(res.data);
+    else
+      toast({
+        title: "Error",
+        variant: "destructive",
+        description: res.message,
+      });
+  };
+
+  const saveGroup = async (data: ProductFormValues) => {
+    if (!draft) return;
+    const issues = rowIssues(draft);
+    setRowErrors(issues);
+    if (Object.keys(issues).length > 0) {
+      toast({
+        title: "Error",
+        variant: "destructive",
+        description: "Revisa las filas marcadas",
+      });
+      return;
+    }
+    const editing = formStore.group;
+    const photo = data.photos?.[0];
+    const kitchenChanged =
+      data.kitchenId !== undefined &&
+      (data.kitchenId ?? null) !== (formStore.product?.kitchenId ?? null);
+    const variantCount = liveRows(draft).length;
+    // Un guardado rechazado deja la ficha intacta: modificadores y filas se marcan.
+    const modifierIds =
+      modifiers.status === "ready" ? modifiers.ids : modifiers.idsForSave();
+    const input = buildSaveInput(draft, {
+      groupId: editing ? editing.group.id : newGroupId.current,
+      expectedUpdatedAt: editing?.group.updatedAt.toISOString(),
+      name: data.name,
+      description: data.description,
+      categoryIds: data.categories.map((category) => category.id!),
+      ...(kitchenChanged ? { kitchenId: data.kitchenId ?? null } : {}),
+      ...(modifierIds === undefined ? {} : { modifierIds }),
+      ...(formStore.isNew
+        ? photo
+          ? { photo: photoOf(photo) }
+          : {}
+        : photoTouched
+          ? { photo: photo ? photoOf(photo) : null }
+          : {}),
+    });
+    // Última defensa: nunca se envía una conversión que deje suelto el producto.
+    if (
+      draft.current &&
+      !input.variants.some(
+        (variant) => variant.productId === draft.current?.productId,
+      )
+    ) {
+      toast({
+        title: "Error",
+        variant: "destructive",
+        description:
+          "Falta la combinación del producto actual. Elige cuál es en «¿Qué combinación es el producto actual?»",
+      });
+      return;
+    }
+    formStore.setPerformingAction(true);
+    setChanged(false);
+    let res: Awaited<ReturnType<typeof saveProductGroupAction>>;
+    try {
+      res = await saveProductGroupAction(input);
+    } catch {
+      formStore.setPerformingAction(false);
+      toast({
+        title: "Error",
+        variant: "destructive",
+        description: "No se pudo guardar. Revisa tu conexión",
+      });
+      return;
+    }
+    formStore.setPerformingAction(false);
+    if (res.success) {
+      toast({ description: `Producto guardado con ${variantCount} variantes` });
+      onActionPerformed();
+      formStore.resetProduct(SingleProductType);
+      resetForm();
+      return;
+    }
+    if (res.type === "ProductGroupExists") {
+      toast({ description: res.message });
+      onActionPerformed();
+      formStore.resetProduct(SingleProductType);
+      resetForm();
+      return;
+    }
+    if (res.type === "ProductGroupChanged") {
+      setChanged(true);
+      return;
+    }
+    if (modifiers.applyRejection(res)) return;
+    if (res.rows)
+      setRowErrors(
+        Object.fromEntries(res.rows.map((row) => [row.productId, row.message])),
+      );
+    toast({
+      title: "Error",
+      variant: "destructive",
+      description: res.message,
+    });
+  };
 
   const onSubmit = async (data: ProductFormValues) => {
+    if (groupMode) return saveGroup(data);
     // Con cambios en las asignaciones el panel sigue abierto hasta saber si se
     // guardaron: un modificador que dejó de estar disponible marca su fila.
     const modifierIds = modifiers.idsForSave();
@@ -204,7 +407,8 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
         toast({
           title: "Error",
           variant: "destructive",
-          description: "No se guardó el producto, " + (res.success ? "" : res.message),
+          description:
+            "No se guardó el producto, " + (res.success ? "" : res.message),
         });
         return;
       }
@@ -230,7 +434,8 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
         toast({
           title: "Error",
           variant: "destructive",
-          description: "No se guardó el producto, " + (res.success ? "" : res.message),
+          description:
+            "No se guardó el producto, " + (res.success ? "" : res.message),
         });
         return;
       }
@@ -254,7 +459,7 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
 
   const addCategoryToProduct = async (category: Category) => {
     const productCategories = form.getValues("categories") || [];
-    if (formStore.isNew) return;
+    if (deferred) return;
     if (productCategories.find((c) => c.id === category.id)) return;
 
     await handleCategoriesUpdated([...productCategories, category]);
@@ -264,7 +469,10 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
     const currentPhotos = form.getValues("photos") || [];
 
     // If the product is new, there is no need to remove the photo from the server
-    if (formStore.isNew) return form.setValue("photos", newPhotos);
+    if (deferred) {
+      setPhotoTouched(true);
+      return form.setValue("photos", newPhotos);
+    }
 
     const photosToRemove = currentPhotos.filter(
       (photo: Photo) =>
@@ -321,7 +529,7 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
   const handleCategoriesUpdated = async (categories: Category[]) => {
     const currentCategories = form.getValues("categories") || [];
     // If the product is new, there is no need to remove the category from the server
-    if (formStore.isNew) return form.setValue("categories", categories);
+    if (deferred) return form.setValue("categories", categories);
 
     const categoriesToRemove = currentCategories.filter(
       (category: Category) =>
@@ -387,6 +595,7 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
       open={formStore.open}
       onOpenChange={(val) => {
         if (!val) {
+          if (variantsDirty) return setConfirmClose(true);
           resetForm();
           formStore.resetProduct(SingleProductType);
           return;
@@ -402,6 +611,22 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
           <SheetDescription>{description}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5 sm:px-8">
+          {changed && (
+            <Alert
+              ref={changedNotice}
+              tabIndex={-1}
+              variant="destructive"
+              className="mb-5"
+            >
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                Este producto cambió mientras lo editabas. Recarga para ver la
+                versión actual y vuelve a aplicar tus cambios
+                <Button type="button" variant="outline" onClick={reloadGroup}>
+                  Recargar
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <Form {...form}>
             <form
               onSubmit={form.handleSubmit(onSubmit)}
@@ -466,53 +691,63 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
                   />
                 </div>
                 <div className="grid grid-cols-12 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="sku"
-                    render={({ field }) => (
-                      <FormItem className="col-span-12 sm:col-span-6">
-                        <FormLabel>Código de barras</FormLabel>
-                        <FormControl>
-                          <Input
-                            autoComplete="off"
-                            placeholder="Max 13 dígitos"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="stock"
-                    render={({ field }) => (
-                      <FormItem className="col-span-7 sm:col-span-4">
-                        <FormLabel>Cantidad</FormLabel>
-                        <FormControl>
-                          <Input
-                            autoComplete="off"
-                            type="number"
-                            disabled={!formStore.isNew}
-                            defaultValue={field.value}
-                            placeholder="Ingrese cantidad"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  {!groupMode && (
+                    <FormField
+                      control={form.control}
+                      name="sku"
+                      render={({ field }) => (
+                        <FormItem className="col-span-12 sm:col-span-6">
+                          <FormLabel>Código de barras</FormLabel>
+                          <FormControl>
+                            <Input
+                              autoComplete="off"
+                              placeholder="Max 13 dígitos"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
+                  {!groupMode && (
+                    <FormField
+                      control={form.control}
+                      name="stock"
+                      render={({ field }) => (
+                        <FormItem className="col-span-7 sm:col-span-4">
+                          <FormLabel>Cantidad</FormLabel>
+                          <FormControl>
+                            <Input
+                              autoComplete="off"
+                              type="number"
+                              disabled={!formStore.isNew}
+                              defaultValue={field.value}
+                              placeholder="Ingrese cantidad"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                   <FormField
                     control={form.control}
                     name="unitType"
                     render={({ field }) => (
-                      <FormItem className="col-span-5 sm:col-span-2">
+                      <FormItem
+                        className={
+                          groupMode
+                            ? "col-span-12 sm:col-span-4"
+                            : "col-span-5 sm:col-span-2"
+                        }
+                      >
                         <FormLabel>Unidad</FormLabel>
                         <Select
                           onValueChange={field.onChange}
                           defaultValue={field.value}
-                          disabled={!formStore.isNew}
+                          disabled={!formStore.isNew || groupMode}
                         >
                           <FormControl>
                             <SelectTrigger>
@@ -545,46 +780,71 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
                     </FormItem>
                   )}
                 />
-                <h3 className="border-t pt-5 text-base font-bold">Precios</h3>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <FormField
-                    control={form.control}
-                    name="purchasePrice"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Precio de compra</FormLabel>
-                        <FormControl>
-                          <MoneyInput
-                            autoComplete="off"
-                            type="number"
-                            placeholder="S/ 0.00"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="price"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Precio de venta</FormLabel>
-                        <FormControl>
-                          <MoneyInput
-                            autoComplete="off"
-                            type="number"
-                            placeholder="S/ 0.00"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
+                {!groupMode && (
+                  <>
+                    <h3 className="border-t pt-5 text-base font-bold">
+                      Precios
+                    </h3>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <FormField
+                        control={form.control}
+                        name="purchasePrice"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Precio de compra</FormLabel>
+                            <FormControl>
+                              <MoneyInput
+                                autoComplete="off"
+                                type="number"
+                                placeholder="S/ 0.00"
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="price"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Precio de venta</FormLabel>
+                            <FormControl>
+                              <MoneyInput
+                                autoComplete="off"
+                                type="number"
+                                placeholder="S/ 0.00"
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+              {(groupMode || form.watch("unitType") !== KG_UNIT_TYPE) && (
+                <div className="border-t pt-5">
+                  <VariantsSection
+                    draft={draft}
+                    readBase={() => ({
+                      sku: form.getValues("sku") || null,
+                      price: Number(form.getValues("price")) || 0,
+                      purchasePrice:
+                        Number(form.getValues("purchasePrice")) || null,
+                      stock: Number(form.getValues("stock")) || 0,
+                    })}
+                    currentProductId={
+                      formStore.isNew ? null : formStore.product.id ?? null
+                    }
+                    rowErrors={rowErrors}
+                    onChange={setDraft}
                   />
                 </div>
-              </div>
+              )}
               <div className="border-t pt-5">
                 <ProductModifiersField
                   state={modifiers}
@@ -616,6 +876,28 @@ const SingleProductModalForm: React.FC<ProductFormProps> = ({
           </Button>
         </SheetFooter>
       </SheetContent>
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Descartar los cambios?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Hiciste cambios en las variantes que todavía no se guardaron.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Seguir editando</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmClose(false);
+                resetForm();
+                formStore.resetProduct(SingleProductType);
+              }}
+            >
+              Descartar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
   );
 };

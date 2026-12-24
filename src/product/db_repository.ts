@@ -18,7 +18,7 @@ import {
   DishProduct,
   DishProductType,
 } from "./types";
-import { response } from "@/lib/types";
+import type { ErrorResponse, response } from "@/lib/types";
 import { log } from "@/lib/log";
 import {
   $Enums,
@@ -67,6 +67,8 @@ const singleProductToPrisma = (
     stockConfig,
     companyId,
     kitchenId,
+    groupId,
+    variantKey,
     ...data
   } = product;
 
@@ -166,6 +168,8 @@ const packageProductToPrisma = (
     photos,
     companyId,
     kitchenId,
+    groupId,
+    variantKey,
     ...data
   } = product;
   let sku: string | null;
@@ -193,7 +197,16 @@ const packageProductToPrisma = (
 const serviceProductToPrisma = (
   product: ProductService,
 ): Prisma.ProductCreateInput => {
-  const { type, photos, categories, companyId, kitchenId, ...data } = product;
+  const {
+    type,
+    photos,
+    categories,
+    companyId,
+    kitchenId,
+    groupId,
+    variantKey,
+    ...data
+  } = product;
 
   return {
     ...data,
@@ -216,7 +229,16 @@ const serviceProductToPrisma = (
 const dishProductToPrisma = (
   product: DishProduct,
 ): Prisma.ProductCreateInput => {
-  const { type, photos, categories, companyId, kitchenId, ...data } = product;
+  const {
+    type,
+    photos,
+    categories,
+    companyId,
+    kitchenId,
+    groupId,
+    variantKey,
+    ...data
+  } = product;
   return {
     ...data,
     company: { connect: { id: companyId } },
@@ -234,7 +256,7 @@ const dishProductToPrisma = (
 
 class KitchenConfigurationRequiredError extends Error {}
 
-const assertActiveKitchen = async (
+export const assertActiveKitchen = async (
   db: ReturnType<typeof prisma> | Prisma.TransactionClient,
   companyId: string,
   kitchenId?: string | null,
@@ -507,9 +529,7 @@ const createWithModifiers = async (
   }
 };
 
-export const create = async (
-  input: Product,
-): Promise<response<Product>> => {
+export const create = async (input: Product): Promise<response<Product>> => {
   // `modifierIds` no es columna: se aparta antes de escribir el producto.
   const { modifierIds, ...product } = input;
   let response: response<Product>;
@@ -750,6 +770,26 @@ const updatePackageProduct = async (
   return product;
 };
 
+/** Única fuente del rechazo al editar o eliminar como suelto un producto que ya es variante. */
+export const productGroupedResponse = (groupName?: string): ErrorResponse => ({
+  success: false,
+  type: "ProductGrouped",
+  message: groupName
+    ? `Este producto ahora es una variante de ${groupName}. Recarga la lista`
+    : "Este producto ahora es una variante. Recarga la lista",
+});
+
+export const findProductGroupedResponse = async (
+  companyId: string,
+  productId: string,
+): Promise<ErrorResponse> => {
+  const product = await prisma().product.findFirst({
+    where: { id: productId, companyId },
+    select: { group: { select: { name: true } } },
+  });
+  return productGroupedResponse(product?.group?.name);
+};
+
 /**
  * Callback de `update`: valida la Kitchen y escribe el producto con `tx`.
  * Anota en `state` si la edición reactiva un producto oculto, antes de validar
@@ -765,9 +805,15 @@ export const updateProductWithin = async (
   const product = rest as Product;
   const current = await db.product.findFirst({
     where: { id: product.id, companyId: product.companyId },
-    select: { hidden: true, kitchenId: true },
+    select: {
+      hidden: true,
+      kitchenId: true,
+      groupId: true,
+      group: { select: { name: true } },
+    },
   });
   if (!current) return { success: false, message: "Producto no encontrado" };
+  if (current.groupId) return productGroupedResponse(current.group?.name);
   state.reactivating = current.hidden && !product.hidden;
   if (!product.hidden)
     await assertActiveKitchen(
@@ -821,14 +867,15 @@ export const update = async (input: Product): Promise<response<Product>> => {
       success: false,
       message:
         error instanceof Error ? error.message : "Error interno del servidor",
-      ...(state.reactivating && error instanceof KitchenConfigurationRequiredError
+      ...(state.reactivating &&
+      error instanceof KitchenConfigurationRequiredError
         ? { type: "KitchenConfigurationRequired" as const }
         : {}),
     };
   }
 };
 
-const prismaToProduct = async (
+export const prismaToProduct = async (
   prismaProduct: PrismaProduct & { categories: PrismaCategory[] },
   db: Prisma.TransactionClient = prisma(),
 ): Promise<Product> => {
@@ -1289,9 +1336,12 @@ export const deleteProduct = async (
   product: Product,
 ): Promise<response<Product>> => {
   try {
-    const deletedProduct = await prisma().product.delete({
-      where: { id: product.id },
+    // La condición va en el borrado: una variante nunca se elimina como producto suelto.
+    const { count } = await prisma().product.deleteMany({
+      where: { id: product.id, companyId: product.companyId, groupId: null },
     });
+    if (count === 0)
+      return findProductGroupedResponse(product.companyId, product.id!);
     return { success: true, data: product };
   } catch (error: any) {
     return { success: false, message: error.message };

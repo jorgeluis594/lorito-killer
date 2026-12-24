@@ -2,6 +2,7 @@ import {
   find as findProduct,
   update as UpdateProduct,
   deleteProduct,
+  findProductGroupedResponse,
   findBy,
   orderByProductIdCount,
 } from "@/product/db_repository";
@@ -18,6 +19,11 @@ const isModifierIdList = (value: unknown): value is string[] =>
   Array.isArray(value) &&
   value.length <= MODIFIER_IDS_MAX &&
   value.every((id) => typeof id === "string" && id.length > 0);
+
+const groupedResponse = async (companyId: string, id: string) =>
+  NextResponse.json(await findProductGroupedResponse(companyId, id), {
+    status: 409,
+  });
 
 export const PUT = protectedRoute(
   { resource: "products", action: "update" },
@@ -46,6 +52,8 @@ export const PUT = protectedRoute(
         { status: 404 },
       );
     }
+    if (findProductResponse.data.groupId)
+      return groupedResponse(user.companyId, id);
     const changesKitchen =
       productData.kitchenId !== undefined &&
       productData.kitchenId !== findProductResponse.data.kitchenId;
@@ -85,7 +93,11 @@ export const PUT = protectedRoute(
     const updateResponse = await UpdateProduct(productData);
     revalidatePath("/products/" + id);
     return NextResponse.json(updateResponse, {
-      status: updateResponse.success ? 200 : 400,
+      status: updateResponse.success
+        ? 200
+        : updateResponse.type === "ProductGrouped"
+          ? 409
+          : 400,
     });
   },
 );
@@ -103,6 +115,8 @@ export const DELETE = protectedRoute(
         { status: 404 },
       );
     }
+    if (findProductResponse.data.groupId)
+      return groupedResponse(user.companyId, id);
 
     revalidatePath("/api/products");
 

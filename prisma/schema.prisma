@@ -68,9 +68,26 @@ model Product {
   categories                 Category[]
   orderItems                 OrderItem[]
   modifiers                  ProductModifier[]
+  groupId                    String?
+  group                      ProductGroup?            @relation(fields: [groupId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  variantKey                 String?
 
+  @@unique([groupId, variantKey])
   @@index([productType])
   @@index([kitchenId])
+}
+
+model ProductGroup {
+  id        String    @id @default(uuid())
+  companyId String
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  name      String
+  options   Json
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([companyId])
 }
 
 model PackageItem {
@@ -405,6 +422,7 @@ model Company {
   customers             Customer[]
   users                 User[]
   products              Product[]
+  productGroups         ProductGroup[]
   cashShifts            CashShift[]
   orders                Order[]
   categories            Category[]

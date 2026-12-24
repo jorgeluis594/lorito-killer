@@ -10,10 +10,19 @@ import {
   type DishProduct,
   DishProductType,
 } from "@/product/types";
+import type { ProductGroup, ProductVariant } from "@/product/groups/types";
+
+/** El producto con variantes que la ficha edita. */
+export type ProductGroupDetail = {
+  group: ProductGroup;
+  variants: ProductVariant[];
+};
 
 type ProductFormStateBase = {
   open: boolean;
   performingAction: boolean;
+  /** Presente al editar un producto con variantes; `product` es su primera variante. */
+  group: ProductGroupDetail | null;
 };
 
 type SingleProductFormState = ProductFormStateBase & {
@@ -76,6 +85,7 @@ export type ProductFormState =
 
 export type ProductFormActions = {
   setProduct: (product: Product) => void;
+  setGroup: (detail: ProductGroupDetail) => void;
   resetProduct: (
     productType:
       | typeof SingleProductType
@@ -95,6 +105,7 @@ export const defaultInitState: ProductFormState = {
   isNew: true,
   open: false,
   performingAction: false,
+  group: null,
 };
 
 export const createProductFormStore = (
@@ -110,6 +121,7 @@ export const createProductFormStore = (
               isNew: false,
               open: true,
               performingAction: false,
+              group: null,
               productType: product.type,
             }
           : product.type === PackageProductType
@@ -118,6 +130,7 @@ export const createProductFormStore = (
                 isNew: false,
                 open: true,
                 performingAction: false,
+                group: null,
                 productType: product.type,
               }
             : product.type === ServiceProductType
@@ -126,6 +139,7 @@ export const createProductFormStore = (
                   isNew: false,
                   open: true,
                   performingAction: false,
+                  group: null,
                   productType: product.type,
                 }
               : {
@@ -133,9 +147,19 @@ export const createProductFormStore = (
                   isNew: false,
                   open: true,
                   performingAction: false,
+                  group: null,
                   productType: DishProductType,
                 },
       ),
+    setGroup: (detail) =>
+      set({
+        product: detail.variants[0] as SingleProduct,
+        group: detail,
+        isNew: false,
+        open: true,
+        performingAction: false,
+        productType: SingleProductType,
+      }),
     resetProduct: (productType) =>
       set(
         productType === SingleProductType
@@ -145,6 +169,7 @@ export const createProductFormStore = (
               isNew: true,
               open: false,
               performingAction: false,
+              group: null,
             }
           : productType === PackageProductType
             ? {
@@ -153,6 +178,7 @@ export const createProductFormStore = (
                 isNew: true,
                 open: false,
                 performingAction: false,
+                group: null,
               }
             : productType === ServiceProductType
               ? {
@@ -161,6 +187,7 @@ export const createProductFormStore = (
                   isNew: true,
                   open: false,
                   performingAction: false,
+                  group: null,
                 }
               : {
                   product: null,
@@ -168,6 +195,7 @@ export const createProductFormStore = (
                   isNew: true,
                   open: false,
                   performingAction: false,
+                  group: null,
                 },
       ),
     setOpen: (open) => set({ open }),
