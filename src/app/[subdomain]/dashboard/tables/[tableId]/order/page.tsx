@@ -1,18 +1,17 @@
 import { Suspense } from "react";
 import { requirePermission } from "@/authorization/server";
 import { findTable } from "@/table/db_repository";
-import { TableSessionPanel } from "@/table/components/table-session-panel";
+import { hasPermission } from "@/authorization/helpers";
+import type { TableSession } from "@/table/types";
 import { TableOrderView } from "@/table/components/table-order-view";
+import { getKitchenTickets } from "@/kitchen/use-cases/get-kitchen-tickets";
+import { findKitchenTickets } from "@/kitchen/db_repository";
 
 interface PageProps {
   params: Promise<{ subdomain: string; tableId: string }>;
 }
 
-async function TableOrderContent({
-  tableId,
-}: {
-  tableId: string;
-}) {
+async function TableOrderContent({ tableId }: { tableId: string }) {
   const auth = await requirePermission("tables", "read");
   if (!auth.success) {
     return <p className="p-4 text-destructive">{auth.message}</p>;
@@ -25,28 +24,53 @@ async function TableOrderContent({
 
   const table = tableRes.data;
 
-  if (!table.activeSession) {
-    return (
-      <div className="p-4">
-        <p className="text-muted-foreground">
-          Esta mesa no tiene una sesion activa.
-        </p>
-      </div>
-    );
-  }
+  // A free table shows an unsaved session; the first added product opens it.
+  const now = new Date();
+  const session: TableSession = table.activeSession ?? {
+    id: "",
+    companyId: auth.data.companyId,
+    tableId: table.id,
+    waiterId: auth.data.id,
+    status: "OPEN",
+    current: true,
+    customerName: null,
+    currentRound: 0,
+    draft: [],
+    draftRevision: 0,
+    order: null,
+    openedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const tickets = session.order
+    ? await getKitchenTickets(
+        {
+          companyId: auth.data.companyId,
+          userId: auth.data.id,
+          role: auth.data.role,
+          orderId: session.order.id,
+        },
+        findKitchenTickets,
+      )
+    : { success: true as const, data: [] };
 
   return (
-    <div className="space-y-4">
-      <TableSessionPanel table={table} />
-      <TableOrderView table={table} />
-    </div>
+    <TableOrderView
+      key={table.id}
+      session={session}
+      title={`Mesa ${table.label || table.number}`}
+      paymentHref={`/dashboard/tables/${table.id}/payment?session=${session.id}`}
+      canEdit={hasPermission(auth.data.role, "tables", "update")}
+      kitchenTickets={tickets.success ? tickets.data : []}
+    />
   );
 }
 
 export default async function TableOrderPage(props: PageProps) {
   const params = await props.params;
   return (
-    <div className="flex-1 p-4 pt-6 md:p-8">
+    <div className="min-h-dvh">
       <Suspense
         fallback={
           <div className="space-y-4">
@@ -55,9 +79,7 @@ export default async function TableOrderPage(props: PageProps) {
           </div>
         }
       >
-        <TableOrderContent
-          tableId={params.tableId}
-        />
+        <TableOrderContent tableId={params.tableId} />
       </Suspense>
     </div>
   );

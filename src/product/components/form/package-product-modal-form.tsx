@@ -1,25 +1,31 @@
 "use client";
 
+import { KitchenDestinationField } from "./kitchen-destination-field";
+
 import { Button } from "@/shared/components/ui/button";
 import { Input, MoneyInput } from "@/shared/components/ui/input";
 import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogTitle,
-} from "@/shared/components/ui/dialog";
-import { ScrollArea } from "@/shared/components/ui/scroll-area";
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetFooter,
+  SheetTitle,
+  SheetHeader,
+  SheetDescription,
+} from "@/shared/components/ui/sheet";
 import * as z from "zod";
 
 import React, { useEffect } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { PackageProduct, PackageProductType, Photo } from "@/product/types";
 import {
-  EMPTY_PACKAGE_PRODUCT,
-  EMPTY_SINGLE_PRODUCT,
-} from "@/product/constants";
+  PackageProduct,
+  PackageProductType,
+  Photo,
+  type Product,
+} from "@/product/types";
+import type { response } from "@/lib/types";
+import { EMPTY_PACKAGE_PRODUCT } from "@/product/constants";
 import * as repository from "@/product/api_repository";
 import FileUpload from "@/product/components/file-upload/file-upload";
 import {
@@ -30,11 +36,9 @@ import {
   FormLabel,
   FormMessage,
 } from "@/shared/components/ui/form";
-import { Heading } from "@/shared/components/ui/heading";
 import { PackageProductSchema } from "@/product/schema";
 import CategoriesSelector from "@/product/components/category/categories-selector";
 import { useToast } from "@/shared/components/ui/use-toast";
-import NewCategoryDialog from "@/product/components/category/new-category-dialog";
 import { Category } from "@/category/types";
 import {
   addCategoryToProduct as attachCategoryToProduct,
@@ -45,15 +49,24 @@ import { useProductFormStore } from "@/product/components/form/product-form-stor
 import { ReloadIcon } from "@radix-ui/react-icons";
 import { useUserSession } from "@/lib/use-user-session";
 import ProductItemsSelector from "@/product/components/form/product-items-selector";
-import { useProductsStore } from "@/product/components/products-store-provider";
-import { getCompany } from "@/order/actions";
+import ProductModifiersField from "@/product/components/form/product-modifiers-field";
+import { useProductModifiers } from "@/product/components/form/use-product-modifiers";
 import CategoriesModal from "@/category/components/category-list-model/category-modal";
 
 type ProductFormValues = z.infer<typeof PackageProductSchema>;
 
-const transformToProduct = (data: ProductFormValues): PackageProduct => {
+const getEmptyProductFormValues = (companyId?: string): ProductFormValues => ({
+  ...EMPTY_PACKAGE_PRODUCT,
+  companyId: companyId || "",
+});
+
+const transformToProduct = (
+  data: ProductFormValues,
+  hidden = false,
+): PackageProduct => {
   return {
     companyId: data.companyId,
+    kitchenId: data.kitchenId,
     name: data.name,
     price: data.price,
     sku: data.sku,
@@ -62,7 +75,7 @@ const transformToProduct = (data: ProductFormValues): PackageProduct => {
     photos: data.photos,
     productItems: data.productItems,
     categories: data.categories || [],
-    hidden: false,
+    hidden,
   };
 };
 
@@ -94,31 +107,56 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
   const form = useForm<ProductFormValues>({
     resolver: zodResolver(PackageProductSchema),
     defaultValues: formStore.isNew
-      ? { ...EMPTY_PACKAGE_PRODUCT }
+      ? getEmptyProductFormValues(user?.companyId)
       : productData || EMPTY_PACKAGE_PRODUCT,
   });
 
-  // Setting the companyId to the product
+  const modifiers = useProductModifiers(
+    formStore.isNew ? undefined : formStore.product?.id,
+    formStore.open,
+  );
+
+  const resetForm = () => {
+    form.reset(getEmptyProductFormValues(user?.companyId));
+  };
+
   useEffect(() => {
+    if (!formStore.open) return;
+
     if (formStore.isNew) {
-      getCompany().then((response) => {
-        if (response.success) {
-          form.setValue("companyId", response.data.id);
-        }
-      });
+      resetForm();
     } else {
       form.reset(productData);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formStore.isNew, formStore.product, user]);
+  }, [formStore.open, formStore.isNew, formStore.product, user?.companyId]);
 
   const onSubmit = async (data: ProductFormValues) => {
-    formStore.setOpen(false);
+    // Con cambios en las asignaciones el panel sigue abierto hasta saber si se
+    // guardaron: un modificador que dejó de estar disponible marca su fila.
+    const modifierIds = modifiers.idsForSave();
+    if (modifierIds === undefined) formStore.setOpen(false);
+    else formStore.setPerformingAction(true);
+    const modifierFields = modifierIds === undefined ? {} : { modifierIds };
+    const rejected = (res: response<Product>) =>
+      !res.success &&
+      modifierIds !== undefined &&
+      modifiers.applyRejection(res);
     if (!formStore.isNew) {
       const res = await repository.update({
         id: formStore.product.id,
-        ...transformToProduct(data),
+        ...transformToProduct(data, formStore.product.hidden),
+        ...modifierFields,
       });
+      if (rejected(res)) {
+        formStore.setPerformingAction(false);
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: "No se guardó el pack, " + (res.success ? "" : res.message),
+        });
+        return;
+      }
       if (res.success) {
         toast({
           description: "Pack actualizado con exito",
@@ -131,10 +169,21 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
           description:
             "Error al actualizar el pack de productos, " + res.message,
         });
-        formStore.resetProduct(PackageProductType);
       }
     } else {
-      const res = await repository.create(transformToProduct(data));
+      const res = await repository.create({
+        ...transformToProduct(data),
+        ...modifierFields,
+      });
+      if (rejected(res)) {
+        formStore.setPerformingAction(false);
+        toast({
+          title: "Error",
+          variant: "destructive",
+          description: "No se guardó el pack, " + (res.success ? "" : res.message),
+        });
+        return;
+      }
       if (res.success) {
         toast({
           description: "Pack creado con exito",
@@ -147,9 +196,11 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
           description:
             "Error al registrar el pack de productos, " + res.message,
         });
-        formStore.resetProduct(PackageProductType);
       }
     }
+
+    formStore.resetProduct(PackageProductType);
+    resetForm();
   };
 
   const addCategoryToProduct = async (category: Category) => {
@@ -267,19 +318,32 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
   };
 
   return (
-    <Dialog open={formStore.open} onOpenChange={formStore.setOpen}>
-      <DialogContent className="w-full h-full sm:max-w-[750px] sm:h-[750px] w-full flex flex-col justify-center items-center p-0">
-        <DialogTitle className="sr-only">{title}</DialogTitle>
-        <ScrollArea className="p-6 w-full">
-          <div className="flex items-center justify-between">
-            <Heading title={title} />
-          </div>
+    <Sheet
+      open={formStore.open}
+      onOpenChange={(val) => {
+        if (!val) {
+          resetForm();
+          formStore.resetProduct(PackageProductType);
+          return;
+        }
+        formStore.setOpen(true);
+      }}
+    >
+      <SheetContent className="flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl [&>button]:flex [&>button]:size-11 [&>button]:items-center [&>button]:justify-center">
+        <SheetHeader className="shrink-0 border-b bg-card px-6 py-4 pr-16 text-left sm:px-8 sm:pr-20">
+          <SheetTitle className="text-2xl font-bold tracking-tight">
+            {title}
+          </SheetTitle>
+          <SheetDescription>{description}</SheetDescription>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5 sm:px-8">
           <Form {...form}>
             <form
               onSubmit={form.handleSubmit(onSubmit)}
-              className="mx-auto space-y-8"
+              className="flex flex-col gap-6"
             >
-              <div className="space-y-4 p-2">
+              <div className="border-b pb-5">
+                <h3 className="mb-3 text-base font-bold">Imágenes</h3>
                 <FormField
                   control={form.control}
                   name="photos"
@@ -295,20 +359,44 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Nombre</FormLabel>
-                      <FormControl>
-                        <Input autoComplete="off" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <div className="grid grid-cols-2 gap-4">
+              </div>
+              <div className="flex flex-col gap-4">
+                <h3 className="text-base font-bold">Datos generales</h3>
+                <KitchenDestinationField />
+                <div className="grid grid-cols-1 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="name"
+                    render={({ field }) => (
+                      <FormItem className="min-w-0">
+                        <FormLabel>Nombre</FormLabel>
+                        <FormControl>
+                          <Input autoComplete="off" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="categories"
+                    render={({ field }) => (
+                      <FormItem className="min-w-0">
+                        <FormLabel>Categoría</FormLabel>
+                        <div className="flex min-w-0 items-start gap-2">
+                          <CategoriesSelector
+                            value={field.value || []}
+                            onCategoryAdded={onCategoryAdded}
+                            onCategoryRemoved={onCategoryRemoved}
+                          />
+                          <CategoriesModal addCategory={addCategoryToProduct} />
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <FormField
                     control={form.control}
                     name="sku"
@@ -347,31 +435,12 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
                 </div>
                 <FormField
                   control={form.control}
-                  name="categories"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Categoría</FormLabel>
-                      <div className="flex justify-between items-center gap-4">
-                        <CategoriesSelector
-                          value={field.value || []}
-                          onCategoryAdded={onCategoryAdded}
-                          onCategoryRemoved={onCategoryRemoved}
-                        />
-                        <CategoriesModal addCategory={addCategoryToProduct}/>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
                   name="description"
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Descripción</FormLabel>
                       <FormControl>
                         <Textarea
-                          rows={4}
                           placeholder="Escribe la descripción del producto aqui."
                           {...field}
                         />
@@ -396,30 +465,38 @@ const PackageProductModalForm: React.FC<ProductFormProps> = ({
                   )}
                 />
               </div>
+              <div className="border-t pt-5">
+                <ProductModifiersField
+                  state={modifiers}
+                  price={Number(form.watch("price")) || 0}
+                />
+              </div>
             </form>
           </Form>
-          <DialogFooter className="sm:justify-start">
-            <DialogClose asChild>
-              <Button type="button" variant="secondary">
-                Cerrar
-              </Button>
-            </DialogClose>
-            <Button
-              className="btn-success"
-              type="button"
-              disabled={formStore.performingAction}
-              onClick={form.handleSubmit(onSubmit)}
-            >
-              {formStore.performingAction ? (
-                <ReloadIcon className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                action
-              )}
+        </div>
+        <SheetFooter className="shrink-0 flex-row items-center justify-end gap-3 border-t bg-card px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-8 sm:space-x-0">
+          <SheetClose asChild>
+            <Button type="button" variant="outline">
+              Cancelar
             </Button>
-          </DialogFooter>
-        </ScrollArea>
-      </DialogContent>
-    </Dialog>
+          </SheetClose>
+          <Button
+            className="sm:min-w-40"
+            type="button"
+            disabled={formStore.performingAction}
+            onClick={form.handleSubmit(onSubmit)}
+          >
+            {formStore.performingAction && (
+              <ReloadIcon
+                aria-hidden="true"
+                className="mr-2 h-4 w-4 animate-spin"
+              />
+            )}
+            {action}
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
   );
 };
 

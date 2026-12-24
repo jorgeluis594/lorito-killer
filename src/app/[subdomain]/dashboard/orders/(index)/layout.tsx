@@ -1,11 +1,13 @@
 import React from "react";
-import { getLastOpenCashShift } from "@/cash-shift/db_repository";
+import { findWorkingCashShift } from "@/cash-shift/use-cases/find-working-cash-shift";
 import { getSession } from "@/lib/auth";
 import OrderItem from "@/order/components/order-item";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import { getMany } from "@/document/db_repository";
 import { ArrayElement } from "@/lib/types";
 import { correlative } from "@/document/utils";
+import { hasPermission } from "@/authorization/helpers";
+import type { UserRole } from "@/authorization/types";
 import SignOutRedirection from "@/shared/components/sign-out-redirection";
 
 export default async function OrdersIndexLayout({
@@ -16,10 +18,16 @@ export default async function OrdersIndexLayout({
   const session = await getSession();
   if (!session.user) return <SignOutRedirection />;
 
-  const cashShiftResponse = await getLastOpenCashShift(session.user.id);
+  // El proxy deja pasar el detalle a todos los roles: sin orders:read no se lee
+  // la caja, sus pedidos ni sus documentos.
+  if (!hasPermission(session.user.role as UserRole, "orders", "read")) {
+    return <div className="h-[calc(100vh-theme(space.14))]">{children}</div>;
+  }
+
+  const cashShiftResponse = await findWorkingCashShift(session.user);
 
   if (!cashShiftResponse.success) {
-    return <div>No tienes una caja abierta</div>;
+    return <div className="h-[calc(100vh-theme(space.14))]">{children}</div>;
   }
 
   const documentsResponse = await getMany({

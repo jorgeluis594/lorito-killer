@@ -9,6 +9,9 @@ import type {
   BillingCredentials,
 } from "@/document/types";
 import { hasBusinessCustomer } from "@/order/utils";
+import type { Customer } from "@/customer/types";
+import { findCustomer as findCustomerById } from "@/customer/db_repository";
+import { withDocumentCustomer } from "@/document/use_cases/with-document-customer";
 import { errorResponse } from "@/lib/utils";
 import { log } from "@/lib/log";
 import type { Company } from "@/company/types";
@@ -51,6 +54,11 @@ interface Repository {
   ) => Promise<response<Document>>;
   findDocument: (documentId: string) => Promise<response<Document>>;
   getOrder: (orderId: string, companyId: string) => Promise<response<Order>>;
+  /** Cliente del comprobante; por defecto, el repositorio de clientes. */
+  findCustomer?: (
+    id: string,
+    companyId?: string,
+  ) => Promise<response<Customer>>;
 }
 
 type BillingSettings = Omit<
@@ -65,6 +73,33 @@ type SendToTaxEntityOptions = {
 const serverError = errorResponse(
   "Error al enviar el documento a la entidad tributaria",
 );
+
+type TaxEntityFailureResponse = Extract<
+  response<Document>,
+  { success: false }
+> & {
+  rawResponseBody?: string;
+  responseStatus?: number;
+  responseContentType?: string | null;
+};
+
+const taxEntityFailureLogData = (
+  taxEntityResponse: Extract<response<Document>, { success: false }>,
+) => {
+  const response = taxEntityResponse as TaxEntityFailureResponse;
+
+  return {
+    ...(response.rawResponseBody !== undefined && {
+      response_body: response.rawResponseBody,
+    }),
+    ...(response.responseStatus !== undefined && {
+      response_status: response.responseStatus,
+    }),
+    ...(response.responseContentType !== undefined && {
+      response_content_type: response.responseContentType,
+    }),
+  };
+};
 
 export const sendToTaxEntity = async (
   documentGateway: DocumentGateway,
@@ -95,7 +130,12 @@ export const sendToTaxEntity = async (
     return serverError;
   }
 
-  const order = orderResponse.data;
+  // El comprobante de un pedido por cobrar puede llevar otro cliente que el pedido.
+  const order = await withDocumentCustomer(
+    orderResponse.data,
+    document,
+    repository.findCustomer ?? findCustomerById,
+  );
 
   const documentMetadata = {
     serialNumber: document.series,
@@ -151,7 +191,8 @@ export const sendToTaxEntity = async (
       log.error("tax_entity_submission_failed", { 
         documentId, 
         documentType: document.documentType,
-        error: taxEntityResponse.message 
+        error: taxEntityResponse.message,
+        ...taxEntityFailureLogData(taxEntityResponse),
       });
       if (notifyOnFailure) {
         await notifyDocumentFailure({

@@ -1,71 +1,115 @@
 "use client";
 
-import { ColumnDef } from "@tanstack/react-table";
-import { Document } from "@/document/types";
-import { Customer } from "@/customer/types";
+import { walletPaymentReference } from "@/order/wallet-payment";
+import type { Customer } from "@/customer/types";
+import { fullName } from "@/customer/utils";
+import type {
+  DocumentType,
+  SalesReportDocument as ReportDocument,
+} from "@/document/types";
+import { correlative } from "@/document/utils";
+import { formatPrice } from "@/lib/utils";
+import ReceiptPrintButton from "@/printing/components/receipt-print-button";
+import { buttonVariants } from "@/shared/components/ui/button";
+import type { TableColumn } from "@/shared/components/ui/data-table";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
-import { correlative } from "@/document/utils";
-import { fullName } from "@/customer/utils";
-import { formatPrice } from "@/lib/utils";
-import {buttonVariants} from "@/shared/components/ui/button";
-import {FileCode, Printer} from "lucide-react";
-import {findBillingDocumentFor} from "@/document/db_repository";
+import { FileCode } from "lucide-react";
+import CancelOrderButton from "@/order/components/cancel-order-button";
 
-export const columns: ColumnDef<Document & { customer?: Customer }>[] = [
+export type SalesReportDocument = ReportDocument & { canCancel: boolean };
+
+const documentLabels: Record<DocumentType, string> = {
+  invoice: "Factura",
+  receipt: "Boleta",
+  ticket: "Nota de venta",
+};
+
+/** Fecha de venta: la del pago que salda solo en pedidos de la integración; las demás ventas, su emisión. */
+export const saleDateOf = (
+  document: Pick<
+    SalesReportDocument,
+    "dateOfIssue" | "orderExternalRef" | "orderPaidAt"
+  >,
+): Date =>
+  document.orderExternalRef && document.orderPaidAt
+    ? document.orderPaidAt
+    : document.dateOfIssue;
+
+export const columns: TableColumn<SalesReportDocument>[] = [
   {
-    accessorKey: "serialNumber",
-    header: "CORRELATIVO",
-    cell: ({ row }) => correlative(row.original),
+    id: "correlative",
+    header: "Correlativo",
+    cell: correlative,
+    mobile: "title",
+    className: "font-medium",
   },
   {
-    accessorKey: "customerName",
-    header: "CLIENTE",
-    cell: ({ row }) =>
-      row.original.customer
-        ? fullName(row.original.customer)
-        : "Cliente general",
+    id: "customer",
+    header: "Cliente",
+    cell: (document) =>
+      document.customer ? fullName(document.customer) : "Cliente general",
+    mobile: "description",
   },
   {
-    accessorKey: "dateOfIssue",
-    header: "CREACIÓN",
-    cell: ({ row }) =>
-      format(row.original.dateOfIssue, "dd/MM/yyyy", { locale: es }),
+    id: "documentType",
+    header: "Tipo",
+    cell: (document) => documentLabels[document.documentType],
+    mobile: "description",
   },
   {
-    accessorKey: "total",
-    header: "TOTAL",
-    cell: ({ row }) => formatPrice(row.original.total),
+    id: "dateOfIssue",
+    header: "Emisión",
+    cell: (document) =>
+      format(saleDateOf(document), "dd/MM/yyyy", { locale: es }),
+    mobile: "description",
   },
   {
-    accessorKey: "descarga",
-    header: "IMPRIMIR",
-    cell: ({row}) => <a
-        className={buttonVariants({variant: "ghost", size: "icon"})}
-        href={`/api/orders/${row.original.orderId}/documents`}
-        target="_blank"
-        rel="noopener noreferrer"
-    >
-      <Printer className="cursor-pointer"/>
-    </a>,
+    id: "walletReference",
+    header: "Billetera / operación",
+    cell: (document) => (
+      <span className="whitespace-normal break-words">
+        {document.payments
+          ?.map(walletPaymentReference)
+          .filter(Boolean)
+          .join("; ") || "—"}
+      </span>
+    ),
+    mobile: "description",
   },
   {
-    accessorKey: "xml",
-    header: "XML",
-    cell:
-      ({row}) => {
-        if((row.original.documentType === "invoice" || row.original.documentType === "receipt") && row.original.xml) {
-          return (
-            <a
-              className={buttonVariants({variant: "ghost", size: "icon"})}
-              href={`${row.original.xml}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <FileCode/>
-            </a>
-          )
-        }
-      }
+    id: "total",
+    header: "Total",
+    cell: (document) => formatPrice(document.total),
+    align: "right",
+    mobile: "value",
+  },
+  {
+    id: "actions",
+    header: "Acciones",
+    align: "right",
+    mobile: "actions",
+    cell: (document) => (
+      <div className="flex items-center justify-end gap-1">
+        <ReceiptPrintButton orderId={document.orderId} />
+        {document.documentType !== "ticket" && document.xml ? (
+          <a
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
+            href={document.xml}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Descargar XML de ${correlative(document)}`}
+          >
+            <FileCode aria-hidden="true" className="size-4" />
+          </a>
+        ) : null}
+        {document.canCancel ? (
+          <CancelOrderButton
+            orderId={document.orderId}
+            label={correlative(document)}
+          />
+        ) : null}
+      </div>
+    ),
   },
 ];

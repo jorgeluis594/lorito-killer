@@ -12,6 +12,8 @@ export interface NavItem {
   description?: string;
   permission?: { resource: Resource; action: Action };
   feature?: FeatureKey;
+  /** Entrada que además depende de una condición calculada en el servidor. */
+  visibleWhen?: "collectibleOrders";
 }
 
 export interface NavItemWithChildren extends NavItem {

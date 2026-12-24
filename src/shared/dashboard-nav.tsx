@@ -9,6 +9,7 @@ import { NavItem } from "@/ui/types";
 import { Dispatch, SetStateAction } from "react";
 import { usePermission } from "@/authorization/client";
 import { useOptionalFeatureEnabled } from "@/feature-flags/client";
+import { useNavVisibility } from "@/shared/nav-visibility";
 
 function NavLink({
   item,
@@ -20,18 +21,21 @@ function NavLink({
   setOpen?: Dispatch<SetStateAction<boolean>>;
 }) {
   const featureEnabled = useOptionalFeatureEnabled(item.feature);
+  const visibility = useNavVisibility();
   const allowed = usePermission(
     item.permission?.resource ?? "orders",
     item.permission?.action ?? "read",
   );
 
   if (!featureEnabled || !allowed) return null;
+  if (item.visibleWhen && !visibility[item.visibleWhen]) return null;
 
   const Icon = Icons[item.icon || "arrowRight"];
 
   return (
     <Link
       href={item.disabled ? "/" : item.href!}
+      className="rounded-md border border-transparent focus-visible:border-primary"
       onClick={() => {
         if (setOpen) setOpen(false);
       }}
@@ -39,7 +43,11 @@ function NavLink({
       <span
         className={cn(
           "group flex items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground",
-          path === item.href ? "bg-accent" : "transparent",
+          path === item.href ||
+            (item.href === "/dashboard/tables" &&
+              path.startsWith("/dashboard/tables/"))
+            ? "bg-accent"
+            : "transparent",
           item.disabled && "cursor-not-allowed opacity-80",
         )}
       >

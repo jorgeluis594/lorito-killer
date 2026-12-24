@@ -1,0 +1,6 @@
+/* Deja que la página se desplace mientras el teclado táctil edita un campo. */
+@media (pointer: coarse), (max-width: 767px) {
+  .form:has(input:focus, select:focus) .footer {
+    position: static;
+  }
+}

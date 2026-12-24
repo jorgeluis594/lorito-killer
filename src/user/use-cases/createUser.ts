@@ -26,7 +26,7 @@ export default async function createUser(
   const createdResponse = await repository.createUser({
     ...user,
     password: encryptedPassword,
-    name: "",
+    name: user.name?.trim() || null,
   });
   if (!createdResponse.success) {
     return { success: false, message: "Error creating user" };

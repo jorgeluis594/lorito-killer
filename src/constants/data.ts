@@ -2,6 +2,13 @@ import { NavItem } from "@/ui/types";
 
 export const navItems: NavItem[] = [
   {
+    title: "Dashboard",
+    href: "/dashboard",
+    icon: "dashboard",
+    label: "dashboard",
+    permission: { resource: "reports", action: "read" },
+  },
+  {
     title: "Nueva venta",
     href: "/dashboard/orders/new",
     icon: "shoppingCart",
@@ -9,18 +16,19 @@ export const navItems: NavItem[] = [
     permission: { resource: "orders", action: "create" },
   },
   {
-    title: "Comprobantes de venta",
-    href: "/dashboard/orders",
+    title: "Ventas",
+    href: "/dashboard/sales_reports",
     icon: "receipt",
-    label: "pedidos",
-    permission: { resource: "orders", action: "read" },
+    label: "ventas",
+    permission: { resource: "reports", action: "read" },
   },
   {
-    title: "Reporte de ventas",
-    href: "/dashboard/sales_reports",
-    icon: "salesReports",
-    label: "reporte de ventas",
-    permission: { resource: "reports", action: "read" },
+    title: "Pedidos por cobrar",
+    href: "/dashboard/pending_orders",
+    icon: "billing",
+    label: "pedidos por cobrar",
+    permission: { resource: "payments", action: "create" },
+    visibleWhen: "collectibleOrders",
   },
   {
     title: "Caja chica",

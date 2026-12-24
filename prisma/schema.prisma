@@ -23,12 +23,28 @@ enum ProductType {
   SINGLE_PRODUCT
   PACKAGE_PRODUCT
   SERVICE_PRODUCT
+  DISH
+}
+
+enum KitchenStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PrinterStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PrinterPaperWidth {
+  MM58
+  MM80
 }
 
 model Product {
-  id                         String          @id @default(uuid())
+  id                         String                   @id @default(uuid())
   companyId                  String?
-  company                    Company?        @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  company                    Company?                 @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   name                       String
   price                      Decimal
   sku                        String?
@@ -38,18 +54,23 @@ model Product {
   targetMovementProductId    String?
   targetMovementProductStock Decimal?
   description                String
-  createdAt                  DateTime        @default(now())
-  updatedAt                  DateTime        @updatedAt
-  productType                ProductType     @default(SINGLE_PRODUCT)
-  hidden                     Boolean         @default(false)
+  createdAt                  DateTime                 @default(now())
+  updatedAt                  DateTime                 @updatedAt
+  productType                ProductType              @default(SINGLE_PRODUCT)
+  kitchenId                  String?
+  kitchen                    Kitchen?                 @relation(fields: [kitchenId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  hidden                     Boolean                  @default(false)
+  searchVector               Unsupported("tsvector")?
   photos                     Photo[]
-  childPackageItems          PackageItem[]   @relation("ChildProducts")
-  parentPackageItems         PackageItem[]   @relation("ParentProducts")
+  childPackageItems          PackageItem[]            @relation("ChildProducts")
+  parentPackageItems         PackageItem[]            @relation("ParentProducts")
   stockTransfers             StockTransfer[]
   categories                 Category[]
   orderItems                 OrderItem[]
+  modifiers                  ProductModifier[]
 
   @@index([productType])
+  @@index([kitchenId])
 }
 
 model PackageItem {
@@ -88,6 +109,7 @@ model Category {
 enum UserRole {
   ADMIN
   CASHIER
+  SELLER
   WAITER
   KITCHEN
   BARTENDER
@@ -156,7 +178,7 @@ model CashShift {
 }
 
 model OrderItem {
-  id             String        @id @default(uuid())
+  id             String              @id @default(uuid())
   quantity       Decimal
   discountAmount Decimal
   discountType   DiscountType?
@@ -167,11 +189,20 @@ model OrderItem {
   orderId        String
   productPrice   Decimal
   notes          String?
-  round          Int           @default(1)
-  product        Product       @relation(fields: [productId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  order          Order         @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  modifiersKey   String              @default("")
+  basePrice      Decimal?
+  priceSource    PriceSource         @default(CATALOG)
+  description    String?
+  externalRef    String?
+  product        Product             @relation(fields: [productId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  order          Order               @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  orderRoundItem OrderRoundItem?
+  modifiers      OrderItemModifier[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([orderId, externalRef])
+  @@index([orderId, productId])
 }
 
 enum DiscountType {
@@ -183,6 +214,12 @@ enum OrderStatus {
   PENDING
   COMPLETED
   CANCELLED
+}
+
+enum OrderPaymentStatus {
+  PENDING
+  PARTIAL
+  PAID
 }
 
 enum TableSessionStatus {
@@ -199,30 +236,72 @@ enum OrderType {
   DELIVERY
 }
 
+enum DeliveryStatus {
+  PENDING
+  DISPATCHED
+  DELIVERED
+}
+
 model Order {
-  id                 String        @id @default(uuid())
+  id                 String             @id @default(uuid())
   cashShiftId        String?
   companyId          String?
   customerId         String?
-  customer           Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  company            Company?      @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  sellerId           String?
+  customer           Customer?          @relation(fields: [customerId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  company            Company?           @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  seller             User?              @relation("SellerOrders", fields: [sellerId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   discountAmount     Decimal
   discountType       DiscountType?
   discountValue      Decimal?
   netTotal           Decimal
   total              Decimal
   status             OrderStatus
+  paymentStatus      OrderPaymentStatus @default(PENDING)
   cancellationReason String?
-  orderType          OrderType     @default(RETAIL)
-  tableSessionId     String?       @unique
-  tableSession       TableSession? @relation(fields: [tableSessionId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  cashShift          CashShift?    @relation(fields: [cashShiftId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  orderType          OrderType          @default(RETAIL)
+  tableSessionId     String?            @unique
+  tableSession       TableSession?      @relation(fields: [tableSessionId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  cashShift          CashShift?         @relation(fields: [cashShiftId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   payments           Payment[]
   documents          Document[]
   documentType       String?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  externalRef        String?
+  clientRevisionRef  String?
+  clientRevision     Int?
+  revisedAt          DateTime?
+  paidAt             DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
   orderItems         OrderItem[]
+  rounds             OrderRound[]
+  delivery           Delivery?
+
+  @@unique([companyId, externalRef])
+  @@index([companyId, sellerId])
+  @@index([companyId, orderType, createdAt])
+  @@index([cashShiftId])
+}
+
+model Delivery {
+  orderId        String         @id
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status         DeliveryStatus @default(PENDING)
+  name           String?
+  phone          String
+  address        String
+  reference      String?
+  fee            Decimal        @db.Decimal(10, 2)
+  createdById    String
+  createdBy      User           @relation("DeliveryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  dispatchedAt   DateTime?
+  dispatchedById String?
+  dispatchedBy   User?          @relation("DeliveryDispatchedBy", fields: [dispatchedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  deliveredAt    DateTime?
+  deliveredById  String?
+  deliveredBy    User?          @relation("DeliveryDeliveredBy", fields: [deliveredById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
 }
 
 enum DocumentType {
@@ -268,6 +347,9 @@ model Document {
   taxDispatch        DocumentTaxDispatch?
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
+
+  @@index([orderId])
+  @@index([companyId, series, number])
 }
 
 model DocumentTaxDispatch {
@@ -291,6 +373,7 @@ model DocumentTaxDispatch {
 enum CustomerDocumentType {
   RUC
   DNI
+  CARNET_EXTRANJERIA
 }
 
 model Customer {
@@ -333,9 +416,20 @@ model Company {
   tables                Table[]
   tableSessions         TableSession[]
   features              CompanyFeature[]
+  printClientLinkCodes  PrintClientLinkCode[]
+  printClients          PrintClient[]
+  printers              Printer[]             @relation("CompanyPrinters")
+  cashierPrinterId      String?               @unique
+  cashierPrinter        Printer?              @relation("CompanyCashierPrinter", fields: [cashierPrinterId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  kitchens              Kitchen[]
+  printJobs             PrintJob[]
   subdomain             String?               @unique
   billingCredentials    Json?
   active                Boolean               @default(true)
+  modifiers             Modifier[]
+  modifierOptions       ModifierOption[]
+  productModifiers      ProductModifier[]
+  orderItemModifiers    OrderItemModifier[]
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 }
@@ -367,23 +461,215 @@ model Logo {
 }
 
 model User {
-  id             String          @id @default(uuid())
-  companyId      String?
-  company        Company?        @relation(fields: [companyId], references: [id])
-  email          String          @unique
-  password       String
-  name           String?
-  role           UserRole        @default(ADMIN)
-  active         Boolean         @default(true)
-  pin            String?
-  cashShifts     CashShift[]
-  stockTransfers StockTransfer[]
-  waiterSessions TableSession[]  @relation("WaiterSessions")
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  id                     String                  @id @default(uuid())
+  companyId              String?
+  company                Company?                @relation(fields: [companyId], references: [id])
+  email                  String                  @unique
+  password               String
+  name                   String?
+  role                   UserRole                @default(ADMIN)
+  active                 Boolean                 @default(true)
+  sellerCode             String?
+  pin                    String?
+  cashShifts             CashShift[]
+  stockTransfers         StockTransfer[]
+  waiterSessions         TableSession[]          @relation("WaiterSessions")
+  soldOrders             Order[]                 @relation("SellerOrders")
+  printClientLinkCodes   PrintClientLinkCode[]
+  orderRounds            OrderRound[]            @relation("OrderRoundResponsible")
+  printJobs              PrintJob[]              @relation("PrintJobRequester")
+  orderItemCancellations OrderItemCancellation[]
+  voidedPayments         Payment[]               @relation("PaymentVoidedBy")
+  deliveriesCreated      Delivery[]              @relation("DeliveryCreatedBy")
+  deliveriesDispatched   Delivery[]              @relation("DeliveryDispatchedBy")
+  deliveriesDelivered    Delivery[]              @relation("DeliveryDeliveredBy")
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
 
+  @@unique([companyId, sellerCode])
   @@index([companyId, role])
   @@index([companyId, active])
+}
+
+model PrintClientLinkCode {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  codeHash    String   @unique
+  expiresAt   DateTime
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@index([expiresAt])
+  @@index([companyId])
+}
+
+model PrintClient {
+  id              String    @id @default(uuid())
+  companyId       String
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  machineName     String
+  credentialHash  String    @unique
+  revokedAt       DateTime?
+  lastSeenAt      DateTime
+  lastInventoryAt DateTime?
+  printers        Printer[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([companyId])
+}
+
+model Printer {
+  id              String            @id @default(uuid())
+  companyId       String
+  company         Company           @relation("CompanyPrinters", fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  cashierCompany  Company?          @relation("CompanyCashierPrinter")
+  printClientId   String
+  printClient     PrintClient       @relation(fields: [printClientId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  localName       String
+  status          PrinterStatus     @default(ACTIVE)
+  lastDetectedAt  DateTime
+  paperWidth      PrinterPaperWidth @default(MM58)
+  columns         Int               @default(32)
+  codepageMapping String            @default("epson")
+  cutEnabled      Boolean           @default(true)
+  feedBeforeCut   Int               @default(3)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  kitchen         Kitchen?
+  printJobs       PrintJob[]
+
+  @@unique([printClientId, localName])
+  @@index([companyId])
+}
+
+model Kitchen {
+  id              String           @id @default(uuid())
+  companyId       String
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  name            String
+  status          KitchenStatus    @default(ACTIVE)
+  printerId       String?          @unique
+  printer         Printer?         @relation(fields: [printerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  products        Product[]
+  orderRoundItems OrderRoundItem[]
+  tickets         KitchenTicket[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([companyId])
+}
+
+model OrderRound {
+  id                String           @id
+  orderId           String
+  order             Order            @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  number            Int
+  responsibleUserId String
+  responsibleUser   User             @relation("OrderRoundResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  requestHash       String
+  tableSessionId    String?
+  draftRevision     Int?
+  items             OrderRoundItem[]
+  kitchenTickets    KitchenTicket[]
+  createdAt         DateTime         @default(now())
+
+  @@unique([orderId, number])
+  @@unique([tableSessionId, draftRevision])
+  @@index([orderId, createdAt])
+}
+
+model OrderRoundItem {
+  id            String                  @id @default(uuid())
+  orderRoundId  String
+  orderRound    OrderRound              @relation(fields: [orderRoundId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  orderItemId   String                  @unique
+  orderItem     OrderItem               @relation(fields: [orderItemId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  productId     String
+  productName   String
+  quantity      Decimal
+  notes         String?
+  kitchenId     String?
+  kitchen       Kitchen?                @relation(fields: [kitchenId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  cancellations OrderItemCancellation[]
+  createdAt     DateTime                @default(now())
+
+  @@index([orderRoundId, kitchenId])
+}
+
+model OrderItemCancellation {
+  id               String         @id
+  orderRoundItemId String
+  orderRoundItem   OrderRoundItem @relation(fields: [orderRoundItemId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  quantity         Decimal
+  reason           String?
+  userId           String
+  user             User           @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt        DateTime       @default(now())
+
+  @@index([orderRoundItemId, createdAt])
+}
+
+model KitchenTicket {
+  id           String     @id @default(uuid())
+  orderRoundId String
+  orderRound   OrderRound @relation(fields: [orderRoundId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  kitchenId    String
+  kitchen      Kitchen    @relation(fields: [kitchenId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([orderRoundId, kitchenId])
+  @@index([kitchenId, createdAt])
+}
+
+enum PrintJobStatus {
+  PENDING
+  PROCESSING
+  DELIVERED
+  FAILED
+
+  @@map("KitchenTicketPrintJobStatus")
+}
+
+enum PrintJobSourceType {
+  KITCHEN_TICKET // sourceId → KitchenTicket.id
+  TAX_DOCUMENT // sourceId → Document.id
+  PRE_BILL // sourceId → TableSession.id
+}
+
+model PrintJob {
+  id                  String             @id @default(uuid())
+  companyId           String
+  company             Company            @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  sourceType          PrintJobSourceType
+  /// Sin FK: ningún código borra Order, KitchenTicket ni TableSession.
+  sourceId            String
+  printerId           String
+  printer             Printer            @relation(fields: [printerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  /// Bytes ESC/POS de trabajos creados antes de `snapshot`; los nuevos se generan al tomarlos.
+  content             Bytes?
+  /// Snapshot del origen guardado al crear el trabajo.
+  snapshot            Json?
+  isReprint           Boolean            @default(false)
+  requestedById       String
+  requestedBy         User               @relation("PrintJobRequester", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status              PrintJobStatus     @default(PENDING)
+  attempts            Int                @default(0)
+  nextAttemptAt       DateTime?
+  claimRequestedAt    DateTime?
+  processingStartedAt DateTime?
+  lastError           String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([companyId, status, nextAttemptAt])
+  @@index([status, nextAttemptAt])
+  @@index([status, claimRequestedAt])
+  @@index([status, processingStartedAt])
+  @@index([sourceType, sourceId, createdAt])
+  @@map("KitchetTicketPrintJob")
 }
 
 enum PaymentMethod {
@@ -394,16 +680,27 @@ enum PaymentMethod {
 }
 
 model Payment {
-  id          String        @id @default(uuid())
-  cashShiftId String
-  amount      Decimal
-  orderId     String
-  data        Json?
-  method      PaymentMethod
-  cashShift   CashShift     @relation(fields: [cashShiftId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  order       Order         @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  id           String        @id @default(uuid())
+  cashShiftId  String
+  amount       Decimal
+  orderId      String
+  data         Json?
+  method       PaymentMethod
+  collectionId String?
+  balanceAfter Decimal?
+  voidedAt     DateTime?
+  voidedById   String?
+  voidReason   String?       @db.VarChar(200)
+  cashShift    CashShift     @relation(fields: [cashShiftId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  voidedBy     User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  // En SQL de la migración: índice único parcial Payment_orderId_collectionId_method_key
+  // (orderId, collectionId, method) WHERE "collectionId" IS NOT NULL.
+
+  @@index([orderId])
+  @@index([cashShiftId])
 }
 
 enum LocalityLevel {
@@ -461,24 +758,111 @@ model Table {
 }
 
 model TableSession {
-  id         String             @id @default(uuid())
-  companyId  String
-  company    Company            @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  tableId    String
-  table      Table              @relation(fields: [tableId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  waiterId   String
-  waiter     User               @relation("WaiterSessions", fields: [waiterId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  status     TableSessionStatus @default(OPEN)
-  current    Boolean?           @default(true)
-  guestCount Int?
-  notes      String?
-  order      Order?
-  openedAt   DateTime           @default(now())
-  closedAt   DateTime?
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
+  id                 String             @id @default(uuid())
+  companyId          String
+  company            Company            @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  // Sin mesa: pedido de delivery o para llevar (según Order.orderType).
+  tableId            String?
+  table              Table?             @relation(fields: [tableId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  waiterId           String
+  waiter             User               @relation("WaiterSessions", fields: [waiterId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  draft              Json               @default("[]")
+  draftRevision      Int                @default(0)
+  status             TableSessionStatus @default(OPEN)
+  current            Boolean?           @default(true)
+  guestCount         Int?
+  notes              String?
+  order              Order?
+  openedAt           DateTime           @default(now())
+  closedAt           DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  cancellationReason String?
+  // Rótulo del pedido Para llevar («Nombre del cliente»). Solo en sesiones sin mesa con orden TAKE_AWAY.
+  // No es el cliente del comprobante; Delivery usa Delivery.name. Mesas y Delivery nunca la escriben.
+  customerName       String?
 
   @@unique([tableId, current])
   @@index([companyId, status])
   @@index([tableId, status])
+}
+
+enum PriceSource {
+  CATALOG
+  PROVIDED
+}
+
+model Modifier {
+  id          String            @id @default(uuid())
+  companyId   String
+  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  name        String
+  minSelect   Int               @default(0)
+  maxSelect   Int?
+  active      Boolean           @default(true)
+  sortOrder   Int               @default(0)
+  externalRef String?
+  options     ModifierOption[]
+  products    ProductModifier[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  // En SQL de la migración: índice único parcial Modifier_companyId_lower_name_active_erp_key
+  // (companyId, lower(name)) WHERE "active" = true AND "externalRef" IS NULL.
+
+  @@unique([companyId, externalRef])
+  @@index([companyId, active])
+}
+
+model ModifierOption {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifierId  String
+  modifier    Modifier @relation(fields: [modifierId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  name        String
+  cost        Decimal  @default(0) @db.Decimal(10, 2)
+  implicit    Boolean  @default(false)
+  active      Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  externalRef String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  // En SQL de la migración: índice único parcial ModifierOption_one_active_implicit
+  // (modifierId) WHERE "implicit" = true AND "active" = true.
+
+  @@unique([modifierId, externalRef])
+  @@index([companyId, modifierId, active])
+}
+
+model ProductModifier {
+  productId  String
+  modifierId String
+  companyId  String
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  sortOrder  Int      @default(0)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifier   Modifier @relation(fields: [modifierId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([productId, modifierId])
+  @@index([modifierId])
+}
+
+model OrderItemModifier {
+  id                  String    @id @default(uuid())
+  companyId           String
+  company             Company   @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  orderItemId         String
+  orderItem           OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  modifierId          String?
+  optionId            String?
+  modifierName        String
+  optionName          String?
+  quantity            Int       @default(1)
+  cost                Decimal   @db.Decimal(10, 2)
+  modifierExternalRef String?
+  optionExternalRef   String?
+  sortOrder           Int       @default(0)
+
+  @@index([orderItemId])
+  @@index([companyId, optionId])
 }

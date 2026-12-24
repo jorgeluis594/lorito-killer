@@ -1,81 +1,111 @@
 import { OrderItem } from "@/order/types";
-import { Plus, Minus } from "lucide-react";
-import { formatPrice } from "@/lib/utils";
+import { cn, formatPrice } from "@/lib/utils";
 import { Button } from "@/shared/components/ui/button";
-import { Trash2 } from "lucide-react";
+import { SlidersHorizontal, Trash2 } from "lucide-react";
+import { Badge } from "@/shared/components/ui/badge";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import type { LineMark } from "@/new-order/store";
 import KgQuantity from "@/new-order/components/cart/kg-quantity";
 import { AddDiscountModal } from "@/new-order/components/cart/add-discount-modal";
 import UnitQuantityComponent from "@/new-order/components/cart/unit-quantity";
+import ProductThumbnail from "@/new-order/components/product-thumbnail";
 
 interface CartItemProps {
   item: OrderItem;
   increaseQuantity: (orderItemId: string) => void;
   decreaseQuantity: (orderItemId: string) => void;
-  increaseQuantityProduct: (orderItemId: string) => void;
-  decreaseQuantityProduct: (orderItemId: string) => void;
   removeOrderItem: (orderItemId: string) => void;
-  restoreStockProduct: (productId: string, quantity: number) => void;
+  /** Solo en productos con algo que elegir: abre el selector con lo elegido. */
+  onEditOptions?: (item: OrderItem) => void;
+  /** `LineRejected` o `PriceChanged` sobre esta línea. */
+  mark?: LineMark;
 }
 
 export default function CartItem({
   item,
   increaseQuantity,
   decreaseQuantity,
-  increaseQuantityProduct,
-  decreaseQuantityProduct,
   removeOrderItem,
-  restoreStockProduct,
+  onEditOptions,
+  mark,
 }: CartItemProps) {
-  const onIncreaseIncreaseQuantity = () => {
-    increaseQuantity(item.id!);
-    decreaseQuantityProduct(item.productId);
-  };
-  const onDecreaseIncreaseQuantity = () => {
-    decreaseQuantity(item.id!);
-    increaseQuantityProduct(item.productId);
-  };
-
-  const removeProductToCart = () => {
-    removeOrderItem(item.id!);
-    restoreStockProduct(item.productId, item.quantity);
-  };
-
+  const rejected = mark?.kind === "rejected";
   return (
-    <div className="py-2 px-4 border-b grid md:grid-cols-[240px,1fr,140px] transition animate-move-from-left-to-right hover:bg-accent group">
-      <div className="md:col-span-2 grid grid-cols-2 md:grid-cols-1">
-        <div>
-          <p className="text-sm">{item.productName}</p>
-          <p className="text-sm text-muted-foreground">
-            {formatPrice(item.productPrice)}
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b px-1 py-2 @xl:grid-cols-[minmax(0,1fr)_auto_auto_auto]",
+        rejected && "rounded-lg border border-destructive bg-destructive/5",
+      )}
+      data-line-mark={mark?.kind}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <ProductThumbnail src={item.productPhotoUrl} className="size-10" />
+        <div className="min-w-0">
+          <p className="break-words font-semibold">{item.productName}</p>
+          <p className="text-xs text-muted-foreground">
+            {formatPrice(item.productPrice)} /{" "}
+            {item.unitType === "kg" ? "kg" : "und"}
           </p>
-        </div>
-        <div className="md:col-start-2">
-          {item.unitType === "kg" ? (
-            <KgQuantity orderItem={item}/>
-          ) : (
-            <UnitQuantityComponent item={item} onIncreaseIncreaseQuantity={onIncreaseIncreaseQuantity}
-                                   onDecreaseIncreaseQuantity={onDecreaseIncreaseQuantity}/>
+          <SaleLineModifiers
+            modifiers={item.modifiers}
+            priceSource={item.priceSource}
+            notes={item.notes}
+            className="mt-1"
+          />
+          {mark?.kind === "repriced" && (
+            <Badge variant="outline" className="mt-1 border-primary text-primary">
+              Precio actualizado
+            </Badge>
+          )}
+          {rejected && (
+            <p role="alert" className="mt-1 text-sm text-destructive">
+              {mark.message}
+            </p>
+          )}
+          {item.discountAmount > 0 && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Descuento: −{formatPrice(item.discountAmount)}
+            </p>
           )}
         </div>
       </div>
-
-      <div className="mt-3 grid grid-cols-2 items-center md:mt-0 md:block md:col-start-3">
-        <div className="col-span-1">
-          <p className="text-end text-xl font-medium md:group-hover:hidden">
-            {formatPrice(item.total)}
-          </p>
-        </div>
-        <div className="col-span-1 justify-self-end md:hidden md:group-hover:flex md:justify-end space-x-2">
-          <AddDiscountModal orderItem={item}/>
+      <div className="col-start-1 row-start-2 w-fit @xl:col-start-2 @xl:row-start-1">
+        {item.unitType === "kg" ? (
+          <KgQuantity orderItem={item} />
+        ) : (
+          <UnitQuantityComponent
+            item={item}
+            onIncreaseIncreaseQuantity={() => increaseQuantity(item.id!)}
+            onDecreaseIncreaseQuantity={() => decreaseQuantity(item.id!)}
+          />
+        )}
+      </div>
+      <p className="col-start-2 row-start-1 text-right font-semibold tabular-nums @xl:col-start-3">
+        {formatPrice(item.total)}
+      </p>
+      <div className="flex justify-end @xl:col-start-4 @xl:row-start-1">
+        {onEditOptions && (
           <Button
             type="button"
             size="icon"
-            variant="destructive"
-            onClick={removeProductToCart}
+            variant="ghost"
+            aria-label={`Editar opciones de ${item.productName}`}
+            title="Editar opciones"
+            onClick={() => onEditOptions(item)}
           >
-            <Trash2/>
+            <SlidersHorizontal aria-hidden="true" />
           </Button>
-        </div>
+        )}
+        <AddDiscountModal orderItem={item} />
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost_destructive"
+          aria-label={`Quitar ${item.productName}`}
+          onClick={() => removeOrderItem(item.id!)}
+        >
+          <Trash2 aria-hidden="true" />
+        </Button>
       </div>
     </div>
   );

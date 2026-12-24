@@ -1,0 +1,656 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import styles from "./table-payment-view.module.css";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ReceiptText,
+  Loader2,
+  Printer,
+} from "lucide-react";
+import { Button } from "@/shared/components/ui/button";
+import { useToast } from "@/shared/components/ui/use-toast";
+import { cn, formatPrice } from "@/lib/utils";
+import {
+  tableReceiptsEqual,
+  type TablePaymentInput,
+  type TableReceiptInput,
+} from "../payment-schema";
+import type {
+  TablePaymentData,
+  TablePaymentResult,
+} from "../payment-repository";
+import { confirmTablePayment, loadTablePayment } from "../payment-actions";
+import {
+  sessionFailureMessage,
+  type ServiceChannel,
+} from "../use-cases/describe-session-failure";
+import {
+  closeServiceSessionAction,
+  closeTable,
+  printPreBillAction,
+} from "../actions";
+import { TableRealtimeListener } from "./table-realtime-listener";
+import { lookupCustomerDocumentAction } from "@/customer/actions";
+import SaleLineModifiers from "@/modifier/components/sale-line-modifiers";
+import {
+  PAYMENT_LABELS as labels,
+  PaymentMethodFields,
+  ReceiptFields,
+  SendToRegisterAction,
+  paymentNeeds,
+  usePaymentMethodForm,
+  useReceiptForm,
+  type LookupDocument,
+} from "@/order/components/payment-method-fields";
+// La acción se resuelve al buscar, no al renderizar.
+const lookupCustomer: LookupDocument = (input) =>
+  lookupCustomerDocumentAction(input);
+const channelOf = (kind: TablePaymentData["kind"]): ServiceChannel =>
+  kind === "table" ? "TABLE" : kind === "delivery" ? "DELIVERY" : "TAKE_AWAY";
+
+export function TablePaymentView({
+  initialData,
+  canCollectCash,
+}: {
+  initialData: TablePaymentData;
+  canCollectCash: boolean;
+}) {
+  const [data, setData] = useState(initialData);
+  const orderHref = data.tableId
+    ? `/dashboard/tables/${data.tableId}/order`
+    : `/dashboard/tables/delivery/${data.sessionId}/order`;
+  const [step, setStep] = useState<"review" | "payment">("review");
+  const receiptForm = useReceiptForm(initialData.receipt, lookupCustomer);
+  const { receipt, reset: resetReceipt } = receiptForm;
+  const paymentForm = usePaymentMethodForm();
+  const { method, setMethod } = paymentForm;
+  const [result, setResult] = useState<TablePaymentResult | null>(
+    initialData.result,
+  );
+  const [error, setError] = useState("");
+  const channel = channelOf(data.kind);
+  const [uncertain, setUncertain] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [printStatus, setPrintStatus] = useState("");
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const formRef = useRef<HTMLFormElement>(null);
+  const paymentHeading = useRef<HTMLHeadingElement>(null);
+  const accountHeading = useRef<HTMLHeadingElement>(null);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  const waitingAtRegister = data.status === "BILL_REQUESTED" && !canCollectCash;
+  const closed = data.status === "CLOSED" || data.status === "CANCELLED";
+  const blocked =
+    busy ||
+    uncertain ||
+    changed ||
+    data.draftCount > 0 ||
+    data.total <= 0 ||
+    closed;
+  const { needsWallet, needsCash } = paymentNeeds(
+    paymentForm,
+    data.total,
+    canCollectCash,
+  );
+
+  const refresh = useCallback(async () => {
+    const current = dataRef.current;
+    try {
+      const response = await loadTablePayment({
+        sessionId: current.sessionId,
+      });
+      if (!response.success) {
+        setError(sessionFailureMessage(response, channelOf(current.kind)));
+        return false;
+      }
+      const latest = response.data;
+      const receiptChanged = !tableReceiptsEqual(
+        current.receipt,
+        latest.receipt,
+      );
+      if (latest.result) setResult(latest.result);
+      if (
+        latest.orderVersion !== current.orderVersion ||
+        latest.revision !== current.revision ||
+        latest.cashShift?.id !== current.cashShift?.id ||
+        receiptChanged
+      ) {
+        setChanged(true);
+        setMethod("");
+      }
+      if (receiptChanged) {
+        resetReceipt(latest.receipt);
+        setError("");
+      }
+      setData(latest);
+      setUncertain(false);
+      return true;
+    } catch {
+      setUncertain(true);
+      setError(
+        "No se pudo consultar el estado. Comprueba la conexión y vuelve a consultar antes de confirmar.",
+      );
+      return false;
+    }
+  }, [resetReceipt, setMethod]);
+
+  const onRealtime = useCallback(() => {
+    if (!busyRef.current) void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === "visible" && !busyRef.current)
+        void refresh();
+    };
+    // ponytail: visible-page polling covers missed realtime events; replace if reliable replay becomes available.
+    const interval = window.setInterval(check, 15000);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", check);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (result?.state || waitingAtRegister) resultHeading.current?.focus();
+  }, [result?.state, waitingAtRegister]);
+
+  useEffect(() => {
+    if (step === "review") accountHeading.current?.focus();
+    else paymentHeading.current?.focus();
+  }, [step]);
+
+  async function submit() {
+    if (
+      busyRef.current ||
+      blocked ||
+      !method ||
+      !receiptForm.validateReceipt(formRef)
+    )
+      return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await confirmTablePayment({
+        sessionId: data.sessionId,
+        revision: data.revision,
+        orderVersion: data.orderVersion,
+        expectedTotal: data.total,
+        cashShiftId: data.cashShift?.id ?? null,
+        receipt: receiptForm.receiptValue(),
+        method,
+        ...(needsCash
+          ? {
+              cashReceived:
+                paymentForm.cashReceived === ""
+                  ? undefined
+                  : Number(paymentForm.cashReceived),
+            }
+          : {}),
+        ...(method === "combine"
+          ? {
+              contributions: Object.fromEntries(
+                Object.entries(paymentForm.contributions).map(([key, value]) => [
+                  key,
+                  Number(value),
+                ]),
+              ) as TablePaymentInput["contributions"],
+            }
+          : {}),
+        ...(needsWallet ? { wallet: paymentForm.wallet } : {}),
+      });
+      if (response.success) setResult(response.data);
+      else {
+        setError(sessionFailureMessage(response, channel));
+        setUncertain(true);
+        await refresh();
+      }
+    } catch {
+      setUncertain(true);
+      setError(
+        "La conexión se interrumpió. Consulta el estado para saber si el pago quedó registrado.",
+      );
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+  async function print() {
+    if (!result || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setPrintStatus("");
+    try {
+      const { printOrderReceipt } = await import(
+        "@/printing/print-order-receipt"
+      );
+      const response = await printOrderReceipt(result.orderId);
+      setPrintStatus(
+        response.success
+          ? response.message ?? "Comprobante enviado a impresión."
+          : "El pago está confirmado. No se pudo imprimir; puedes reintentar con «Imprimir Comprobante».",
+      );
+    } catch {
+      setPrintStatus(
+        "El pago está confirmado. No se pudo imprimir; vuelve a intentarlo.",
+      );
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function releaseTable() {
+    setBusy(true);
+    const response = data.tableId
+      ? await closeTable(data.tableId, false)
+      : await closeServiceSessionAction(data.sessionId);
+    setBusy(false);
+    if (response.success) window.location.href = "/dashboard/tables";
+    else setError(sessionFailureMessage(response, channel));
+  }
+
+  const { toast } = useToast();
+  const [printingPreBill, setPrintingPreBill] = useState(false);
+
+  async function printPreBill() {
+    setPrintingPreBill(true);
+    try {
+      const response = await printPreBillAction(data.sessionId);
+      if (!response.success)
+        toast({
+          title: "No se pudo imprimir la precuenta",
+          description: response.message,
+          variant: "destructive",
+        });
+    } catch {
+      toast({
+        title: "No se pudo imprimir la precuenta",
+        description: "Vuelve a intentarlo.",
+        variant: "destructive",
+      });
+    } finally {
+      setPrintingPreBill(false);
+    }
+  }
+
+  const showPreBill =
+    !!data.tableId && result?.state !== "paid" && data.items.length > 0;
+
+  const header = (
+    <header className="border-b bg-card">
+      <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
+        <Button asChild variant="ghost" size="icon">
+          <Link
+            href={result || waitingAtRegister ? "/dashboard/tables" : orderHref}
+            aria-label={
+              result || waitingAtRegister
+                ? "Volver a Mesas"
+                : "Volver al pedido"
+            }
+          >
+            <ArrowLeft aria-hidden />
+          </Link>
+        </Button>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-bold">{data.title}</h1>
+          <p className="text-sm text-muted-foreground">
+            {result?.state === "paid" ? "Cuenta pagada" : "Cobro de la cuenta"}
+          </p>
+        </div>
+        {showPreBill && (
+          <Button
+            variant="outline"
+            onClick={printPreBill}
+            disabled={printingPreBill}
+          >
+            {printingPreBill ? (
+              <Loader2 className="animate-spin" aria-hidden />
+            ) : (
+              <ReceiptText aria-hidden />
+            )}
+            <span className="sr-only sm:not-sr-only">Imprimir precuenta</span>
+          </Button>
+        )}
+      </div>
+    </header>
+  );
+  if (result || waitingAtRegister) {
+    const paid = result?.state === "paid";
+    return (
+      <main className="min-h-dvh">
+        {header}
+        <section
+          className="mx-auto flex max-w-lg flex-col gap-6 px-6 py-10 sm:py-16"
+          aria-labelledby="result-heading"
+        >
+          <div className="flex size-14 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
+            {paid ? (
+              <Check className="size-7" aria-hidden />
+            ) : (
+              <ReceiptText className="size-7" aria-hidden />
+            )}
+          </div>
+          <div className="flex flex-col gap-2">
+            <h2
+              ref={resultHeading}
+              id="result-heading"
+              className="text-2xl font-bold"
+              tabIndex={-1}
+            >
+              {paid ? "Pago confirmado" : "Pendiente de cobro en caja"}
+            </h2>
+            <p className="text-muted-foreground">
+              {!paid
+                ? data.kind === "table"
+                  ? "Caja completará el cobro. La mesa sigue ocupada."
+                  : "Caja completará el cobro. El pedido sigue en Mesas."
+                : data.kind === "table"
+                  ? "El cobro está registrado. Libera la mesa cuando termine la atención."
+                  : data.kind === "takeaway"
+                    ? "El cobro está registrado. Marca la entrega cuando el cliente recoja su pedido."
+                    : data.deliveryStatus === "DELIVERED" || closed
+                      ? "El cobro está registrado y el pedido ya fue entregado. Quedó cerrado."
+                      : "El cobro está registrado. El pedido sigue en Mesas hasta que lo entregues."}
+            </p>
+          </div>
+          <dl className="flex flex-col gap-3 border-y py-5">
+            <div className="flex justify-between gap-4">
+              <dt>Total de la cuenta</dt>
+              <dd className="font-bold tabular-nums">
+                {formatPrice(result?.total ?? data.total)}
+              </dd>
+            </div>
+            {paid && result ? (
+              <div className="flex justify-between gap-4">
+                <dt>Medio de pago</dt>
+                <dd>{labels[result.method]}</dd>
+              </div>
+            ) : null}
+          </dl>
+          {paid && data.kind !== "delivery" && !closed ? (
+            <Button className="min-h-12" onClick={releaseTable} disabled={busy}>
+              {data.kind === "table"
+                ? "Liberar mesa"
+                : "Entregado · cerrar pedido"}
+              <ArrowRight aria-hidden />
+            </Button>
+          ) : (
+            <Button asChild className="min-h-12">
+              <Link href="/dashboard/tables">
+                Volver a Mesas
+                <ArrowRight aria-hidden />
+              </Link>
+            </Button>
+          )}
+          {paid && result ? (
+            <div className="flex flex-wrap gap-3">
+              <Button
+                variant="outline"
+                className="min-h-12"
+                onClick={print}
+                disabled={busy}
+              >
+                <Printer aria-hidden />
+                {busy ? "Preparando…" : "Imprimir Comprobante"}
+              </Button>
+            </div>
+          ) : null}
+          {printStatus ? (
+            <p role="status" className="text-sm">
+              {printStatus}
+            </p>
+          ) : null}
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-dvh">
+      {header}
+      <TableRealtimeListener onEvent={onRealtime} />
+      <div className="mx-auto grid max-w-6xl items-start gap-0 md:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)] md:gap-8 md:px-6 md:py-8 lg:gap-12">
+        <section
+          aria-labelledby="account-heading"
+          className={cn(
+            "px-4 py-6 sm:px-6 md:block md:p-0",
+            step === "payment" && "hidden",
+          )}
+        >
+          <div className="mb-5 flex items-center justify-between">
+            <h2
+              ref={accountHeading}
+              tabIndex={-1}
+              id="account-heading"
+              className="text-lg font-bold"
+            >
+              Revisar cuenta
+            </h2>
+            <span className="text-sm text-muted-foreground">
+              Cuenta completa
+            </span>
+          </div>
+          <ul className="divide-y border-y">
+            {data.items.map((item) => (
+              <li key={item.id} className="flex items-start gap-3 py-4">
+                <span className="w-7 shrink-0 text-sm tabular-nums">
+                  {item.quantity} ×
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold break-words">
+                    {item.name}
+                  </p>
+                  {item.description ? (
+                    <p className="text-sm break-words">{item.description}</p>
+                  ) : null}
+                  <SaleLineModifiers modifiers={item.modifiers} />
+                </div>
+                <span className="shrink-0 text-sm tabular-nums">
+                  {formatPrice(item.total)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {data.deliveryFee ? (
+            <div className="flex items-center justify-between border-b py-4 text-sm">
+              <span>Envío</span>
+              <span className="tabular-nums">
+                {formatPrice(data.deliveryFee)}
+              </span>
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between py-5">
+            <span className="font-semibold">Total a cobrar</span>
+            <strong className="text-2xl tabular-nums">
+              {formatPrice(data.total)}
+            </strong>
+          </div>
+          {data.draftCount ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-lg border p-4"
+            >
+              <p>
+                Hay {data.draftCount} productos sin enviar. Vuelve al pedido
+                para resolverlos antes de cobrar.
+              </p>
+              <Button asChild variant="outline">
+                <Link href={orderHref}>Volver al pedido</Link>
+              </Button>
+            </div>
+          ) : null}
+          {!data.items.length ? (
+            <p className="py-6 text-sm text-muted-foreground">
+              Agrega y envía productos para cobrar esta cuenta.
+            </p>
+          ) : null}
+          <Button
+            className="mt-4 min-h-12 w-full md:hidden"
+            disabled={data.draftCount > 0 || data.total <= 0 || closed}
+            onClick={() => {
+              setStep("payment");
+              window.scrollTo(0, 0);
+              setTimeout(() => paymentHeading.current?.focus(), 0);
+            }}
+          >
+            Continuar al pago
+            <ArrowRight aria-hidden />
+          </Button>
+        </section>
+        <form
+          ref={formRef}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+          className={cn(
+            styles.form,
+            "min-w-0 md:block",
+            step === "review" && "hidden",
+          )}
+        >
+          <div className="flex flex-col gap-7 bg-card px-4 py-6 sm:px-6 md:rounded-t-xl md:border md:border-b-0">
+            <div className="flex items-center justify-between gap-3">
+              <h2
+                ref={paymentHeading}
+                tabIndex={-1}
+                className="text-lg font-bold"
+              >
+                Comprobante y pago
+              </h2>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="min-h-11 md:hidden"
+                onClick={() => setStep("review")}
+              >
+                Ver cuenta
+              </Button>
+            </div>
+            <ReceiptFields
+              form={receiptForm}
+              documents={data.documents}
+              disabled={busy}
+            />
+            <PaymentMethodFields
+              form={paymentForm}
+              amount={data.total}
+              canCollectCash={canCollectCash}
+              disabled={busy || !!data.draftCount || closed}
+              onMethodChange={(value) => {
+                if (receiptForm.validateReceipt(formRef)) setMethod(value);
+              }}
+            >
+              {!canCollectCash ? (
+                <SendToRegisterAction
+                  onClick={() => {
+                    if (receiptForm.validateReceipt(formRef))
+                      setMethod("register");
+                  }}
+                />
+              ) : null}
+            </PaymentMethodFields>
+            {!data.cashShift ? (
+              <p role="status" className="text-sm">
+                No hay una caja compartida abierta. Solicita su apertura en
+                caja.
+                {!canCollectCash
+                  ? " Puedes enviar la cuenta a caja mientras tanto."
+                  : ""}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Caja receptora · {data.cashShift.name}
+              </p>
+            )}
+            {error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+            {uncertain ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void refresh()}
+              >
+                Consultar estado del pago
+              </Button>
+            ) : null}
+            {changed ? (
+              <div className="flex flex-col gap-3" role="status">
+                <p className="text-sm">
+                  La cuenta o la caja se actualizó. Revisa los datos antes de
+                  continuar.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setChanged(false);
+                    setStep("review");
+                    setError("");
+                  }}
+                >
+                  Revisar cuenta actualizada
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          <footer
+            className={cn(
+              styles.footer,
+              "sticky bottom-0 flex flex-col gap-3 border-t bg-card px-4 py-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:px-6 md:rounded-b-xl md:border",
+            )}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-bold">{data.title}</p>
+                <p className="text-xs text-muted-foreground">
+                  {method ? labels[method] : "Elige el medio de pago"}
+                </p>
+              </div>
+              <strong className="text-2xl tabular-nums">
+                {formatPrice(data.total)}
+              </strong>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {method === "register"
+                ? data.kind === "table"
+                  ? "La solicitud no registra un pago ni libera la mesa."
+                  : "La solicitud no registra un pago ni cierra el pedido."
+                : "Confirma después de verificar que recibiste el pago."}
+            </p>
+            <Button
+              type="submit"
+              className="min-h-12 w-full"
+              disabled={
+                blocked || !method || (method !== "register" && !data.cashShift)
+              }
+            >
+              {busy ? (
+                <>
+                  <Loader2 className="animate-spin" aria-hidden />
+                  Registrando…
+                </>
+              ) : method === "register" ? (
+                "Confirmar envío a caja"
+              ) : (
+                `Confirmar pago · ${formatPrice(data.total)}`
+              )}
+            </Button>
+          </footer>
+        </form>
+      </div>
+    </main>
+  );
+}

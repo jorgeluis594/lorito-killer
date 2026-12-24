@@ -1,14 +1,20 @@
-export interface FactproDocumentItem {
-  // NIU = PRODUCTO
-  // ZZ = SERVICIO
-  unidad: "NIU";
+export type FactproDiscount = {
   codigo: string;
-  descripcion: string; // product name
+  descripcion: string;
+  porcentaje: number;
+  monto: number;
+  base: number;
+};
+
+export interface FactproDocumentItem {
+  unidad: "NIU" | "ZZ";
+  codigo: string;
+  descripcion: string;
   cantidad: number;
-  valor_unitario: number; // without igv
-  precio_unitario: number; // with igv
-  // 10 = Gravado - Operación Onerosa
-  // 20= Exonerado - Operación Onerosa
+  valor_unitario: number;
+  precio_unitario: number;
+  // 10 = Gravado - Operacion Onerosa
+  // 20 = Exonerado - Operacion Onerosa
   tipo_tax: "10" | "20";
   total_base_tax: number;
   codigo_producto_sunat: string;
@@ -16,38 +22,27 @@ export interface FactproDocumentItem {
   porcentaje_tax: 18 | 0;
   total_tax: number;
   total: number;
-  descuentos?: {
-    codigo: string;
-    descripcion: string;
-    porcentaje: number;
-    monto: number;
-    base: number;
-  };
+  descuentos?: FactproDiscount;
 }
 
 export interface FactproDocument {
-  tipo_documento: "01" | "03" | "07" | "08"; // 01 = Factura, 03 = Boleta, 07 = Nota de Crédito, 08 = Nota de Débito
+  tipo_documento: "01" | "03" | "07" | "08";
   serie: string;
   numero: string;
-  tipo_operacion: "0101"; // by default is 0101
-  fecha_de_emision: string; // example 2024-05-14
-  hora_de_emision: string; // example 10:11:11
+  tipo_operacion: "0101";
+  fecha_de_emision: string;
+  hora_de_emision: string;
   moneda: "PEN" | "USD";
-  fecha_de_vencimiento?: string; // example 2024-05-14
+  fecha_de_vencimiento?: string;
   enviar_automaticamente_al_cliente?: boolean;
   datos_del_emisor: {
     codigo_establecimiento: string;
   };
   cliente: {
-    // 6 = RUC - REGISTRO ÚNICO DE CONTRIBUYENTE
-    // 1 = DNI - DOC. NACIONAL DE IDENTIDAD
-    // 4 = CARNET DE EXTRANJERÍA
-    // 7 = PASAPORTE
-    // A = CÉDULA DIPLOMÁTICA DE IDENTIDAD
-    // 0 = NO DOMICILIADO, SIN RUC
+    // 6 = RUC, 1 = DNI, 4 = Carnet de Extranjeria
     cliente_tipo_documento: "6" | "1" | "4" | "7" | "A" | "0";
     cliente_numero_documento: string;
-    cliente_denominacion: string; // legal name
+    cliente_denominacion: string;
     codigo_pais: "PE";
     ubigeo: string;
     cliente_direccion: string;
@@ -62,20 +57,14 @@ export interface FactproDocument {
     total_gravadas: number;
     total_inafectas: number;
     total_gratuitas: number;
-    descuentos?: {
-      codigo: string;
-      descripcion: string;
-      porcentaje: number;
-      monto: number;
-      base: number;
-    };
+    descuentos?: FactproDiscount;
   };
   items: FactproDocumentItem[];
   acciones: {
-    formato_pdf: "a4"; // revisar mas formatos
+    formato_pdf: "a4";
   };
   termino_de_pago: {
-    descripcion: "Contado" | "Crédito";
+    descripcion: "Contado" | "Credito";
     tipo: "0" | "1";
   };
   metodo_de_pago?: string;
@@ -100,40 +89,12 @@ export interface FactproSuccessResponse {
     pdf: string;
     cdr: string;
   };
-  response: {
+  response?: {
     code: string;
     description: string;
     notes: string[];
   };
-}
-
-export type FactproDocumentConsult = {
-  exito: boolean; //true,
-  mensaje: string | null; //null
-  data: {
-    numero: string; //"F100-61",
-    archivo: string; //"20466590247-01-F100-61",
-    letras: string; //"Cien  con 00/100 ",
-    hash: string; //"Slhxy95DqLmoi5vxDpC7u6c89b4=",
-    qr: string; //"Nkz9Sy8AAAAASUVORK5CYII=",
-    tipo_estado: string; //"05",
-    descripcion_estado: string; //"ACEPTADO"
-  },
-  archivos: {
-    pdf: string; //"https://api.factpro.la/invoice/20460590200-01-F100-61.pdf",
-    xml: string; //"https://api.factpro.la/invoice/20460590200-01-F100-61.xml",
-    cdr: string; //"https://api.factpro.la/invoice/20460590200-01-F100-61.cdr"
-  },
-  eventos: [
-    {
-      date: string; //"2025-07-11 14:08:51.151033",
-      description: string; //"El documento ha sido registrado y enviado"
-    },
-    {
-      date: string; //"2025-07-11 14:11:45.428059",
-      description: string; //"La Factura numero F100-61, ha sido aceptada"
-    }
-  ]
+  message?: string;
 }
 
 export interface FactproErrorResponse {
@@ -142,3 +103,18 @@ export interface FactproErrorResponse {
 }
 
 export type FactproResponse = FactproErrorResponse | FactproSuccessResponse;
+
+export interface FactproCancelSuccessResponse {
+  success: true;
+  message?: string;
+  data?: unknown;
+  links?: {
+    xml?: string;
+    pdf?: string;
+    cdr?: string;
+  };
+}
+
+export type FactproCancelResponse =
+  | FactproErrorResponse
+  | FactproCancelSuccessResponse;

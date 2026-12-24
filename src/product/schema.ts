@@ -3,6 +3,15 @@ import { IMG_MAX_LIMIT } from "@/product/constants";
 import { CategorySchema } from "@/category/schema";
 import { KG_UNIT_TYPE, UNIT_UNIT_TYPE } from "@/product/types";
 
+const KitchenIdSchema = z.string().uuid().nullable().optional();
+
+const ModifierIdsSchema = z.array(z.string().min(1)).max(100).optional();
+
+const CompanyIdSchema = z
+  .string()
+  .trim()
+  .min(1, { message: "La empresa es requerida" });
+
 export const PhotoSchema = z.object({
   id: z.string().optional(),
   name: z.string(),
@@ -15,7 +24,8 @@ export const PhotoSchema = z.object({
 
 export const SingleProductSchema = z.object({
   id: z.string().optional(),
-  companyId: z.string(),
+  companyId: CompanyIdSchema,
+  kitchenId: KitchenIdSchema,
   name: z.string().min(3, {
     message: "El nombre del producto debe tener al menos 3 caracteres",
   }),
@@ -39,6 +49,7 @@ export const SingleProductSchema = z.object({
   categories: z.array(CategorySchema),
   targetMovementProductId: z.string().optional(),
   targetMovementProductQuantity: z.coerce.number().positive().optional(),
+  modifierIds: ModifierIdsSchema,
   updatedAt: z.date().optional(),
   createdAt: z.date().optional(),
 });
@@ -47,14 +58,13 @@ export const ProductItemSchema = z.object({
   id: z.string(),
   productId: z.string(),
   productName: z.string(),
-  quantity: z
-    .number()
-    .int(),
+  quantity: z.number().int(),
 });
 
 export const PackageProductSchema = z.object({
   id: z.string().optional(),
-  companyId: z.string(),
+  companyId: CompanyIdSchema,
+  kitchenId: KitchenIdSchema,
   name: z.string().min(3, {
     message: "El nombre del producto debe tener al menos 3 caracteres",
   }),
@@ -72,15 +82,16 @@ export const PackageProductSchema = z.object({
     .max(IMG_MAX_LIMIT, { message: "You can only add up to 5 images" })
     .optional(),
   categories: z.array(CategorySchema),
-  productItems: z
-    .array(ProductItemSchema),
+  productItems: z.array(ProductItemSchema),
+  modifierIds: ModifierIdsSchema,
   updatedAt: z.date().optional(),
   createdAt: z.date().optional(),
 });
 
 export const ServiceProductSchema = z.object({
   id: z.string().optional(),
-  companyId: z.string(),
+  companyId: CompanyIdSchema,
+  kitchenId: KitchenIdSchema,
   name: z.string().min(3, {
     message: "El nombre del servicio debe tener al menos 3 caracteres",
   }),
@@ -97,6 +108,9 @@ export const ServiceProductSchema = z.object({
     .max(IMG_MAX_LIMIT, { message: "You can only add up to 5 images" })
     .optional(),
   categories: z.array(CategorySchema),
+  modifierIds: ModifierIdsSchema,
   updatedAt: z.date().optional(),
   createdAt: z.date().optional(),
 });
+
+export const DishProductSchema = ServiceProductSchema;

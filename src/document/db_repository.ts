@@ -1,21 +1,29 @@
+import { mapPrismaPaymentToPayment } from "@/order/db_repository";
+import { currentPaymentWhere } from "@/order/current-payments";
 import {
   BillingCredentials,
-  Document, DocumentStatus,
+  Document,
+  DocumentStatus,
   DocumentType,
   INVOICE,
-  RECEIPT, Registered,
-  SearchParams, StatusAttributes,
+  RECEIPT,
+  Registered,
+  SalesReportDocument,
+  SearchParams,
+  StatusAttributes,
   TICKET,
 } from "@/document/types";
 import { response } from "@/lib/types";
 import prisma from "@/lib/prisma";
-import { $Enums, Document as PrismaDocument } from "@prisma/client";
+import { $Enums, Document as PrismaDocument, Prisma } from "@prisma/client";
 import PrismaDocumentType = $Enums.DocumentType;
 import { errorResponse, isEmpty } from "@/lib/utils";
 import { log } from "@/lib/log";
 import { Customer } from "@/customer/types";
+import type { PaymentStatus, Status } from "@/order/types";
 import { findCustomer } from "@/customer/db_repository";
-import {isInvoice, isReceipt} from "@/document/utils";
+import { salesOrderStatusFilter } from "@/order/use-cases/sales-order-status-filter";
+import { isInvoice, isReceipt } from "@/document/utils";
 
 export const DocumentTypeToPrismaMapper: Record<
   DocumentType,
@@ -46,19 +54,26 @@ const PRISMA_TO_STATUS_MAPPER: Record<$Enums.DocumentStatus, DocumentStatus> = {
   PENDING_CANCELLATION: "pending_cancellation",
 };
 
-const statusAttributesForPrismaDocument = (prismaDocument: PrismaDocument): StatusAttributes => {
-  if (prismaDocument.status == 'CANCELLED') {
-    return { status: 'cancelled', cancellationReason: prismaDocument.cancellationReason! }
+const statusAttributesForPrismaDocument = (
+  prismaDocument: PrismaDocument,
+): StatusAttributes => {
+  if (prismaDocument.status == "CANCELLED") {
+    return {
+      status: "cancelled",
+      cancellationReason: prismaDocument.cancellationReason!,
+    };
   }
 
-  if (prismaDocument.status == 'PENDING_CANCELLATION') {
-    return { status: 'pending_cancellation' }
+  if (prismaDocument.status == "PENDING_CANCELLATION") {
+    return { status: "pending_cancellation" };
   }
 
-  return { status: "registered" }
-}
+  return { status: "registered" };
+};
 
-const prismaDocumentToDocument = (prismaDocument: PrismaDocument): Document => {
+export const prismaDocumentToDocument = (
+  prismaDocument: PrismaDocument,
+): Document => {
   let document: Document;
   if (prismaDocument.documentType == "TICKET") {
     document = {
@@ -76,7 +91,7 @@ const prismaDocumentToDocument = (prismaDocument: PrismaDocument): Document => {
       issuedAt: prismaDocument.issuedAt || undefined,
       taxTotal: 0,
       netTotal: +prismaDocument.netTotal,
-      ...statusAttributesForPrismaDocument(prismaDocument)
+      ...statusAttributesForPrismaDocument(prismaDocument),
     };
   } else if (prismaDocument.documentType == "RECEIPT") {
     document = {
@@ -94,10 +109,10 @@ const prismaDocumentToDocument = (prismaDocument: PrismaDocument): Document => {
       issuedToTaxEntity: prismaDocument.issuedToTaxEntity,
       issuedAt: prismaDocument.issuedAt || undefined,
       taxTotal: 0,
-      netTotal: +prismaDocument.total,
+      netTotal: +prismaDocument.netTotal,
       qr: prismaDocument.qr!,
       hash: prismaDocument.hash!,
-      ...statusAttributesForPrismaDocument(prismaDocument)
+      ...statusAttributesForPrismaDocument(prismaDocument),
     };
   } else {
     // invoice case
@@ -116,10 +131,10 @@ const prismaDocumentToDocument = (prismaDocument: PrismaDocument): Document => {
       issuedToTaxEntity: prismaDocument.issuedToTaxEntity,
       issuedAt: prismaDocument.issuedAt || undefined,
       taxTotal: 0,
-      netTotal: +prismaDocument.total,
+      netTotal: +prismaDocument.netTotal,
       qr: prismaDocument.qr!,
       hash: prismaDocument.hash!,
-      ...statusAttributesForPrismaDocument(prismaDocument)
+      ...statusAttributesForPrismaDocument(prismaDocument),
     };
   }
 
@@ -128,9 +143,10 @@ const prismaDocumentToDocument = (prismaDocument: PrismaDocument): Document => {
 
 export const createDocument = async (
   document: Document,
+  db: Prisma.TransactionClient = prisma(),
 ): Promise<response<Document>> => {
   try {
-    const createdDocument = await prisma().document.create({
+    const createdDocument = await db.document.create({
       data: {
         orderId: document.orderId!,
         companyId: document.companyId,
@@ -145,6 +161,7 @@ export const createDocument = async (
         dateOfIssue: document.dateOfIssue,
         qr: document.documentType == "ticket" ? undefined : document.qr,
         hash: document.documentType == "ticket" ? undefined : document.hash,
+        xml: document.documentType == "ticket" ? undefined : document.xml,
       },
     });
 
@@ -159,20 +176,13 @@ export const createDocument = async (
   }
 };
 
-export const findDocument = async (id: string): Promise<response<Document>> => {
-  const document = await prisma().document.findFirst({ where: { orderId: id } });
-
-  if (!document) {
-    return errorResponse("document not found");
-  }
-
-  return { success: true, data: prismaDocumentToDocument(document) };
-};
-
 export const findBillingDocumentFor = async (
   orderId: string,
+  companyId: string,
 ): Promise<response<Document>> => {
-  const document = await prisma().document.findFirst({ where: { orderId } });
+  const document = await prisma().document.findFirst({
+    where: { orderId, companyId },
+  });
 
   if (!document) {
     return errorResponse("document not found");
@@ -184,9 +194,10 @@ export const findBillingDocumentFor = async (
 export const getLatestDocumentNumber = async (
   companyId: string,
   serialNumber: string,
+  db: Prisma.TransactionClient = prisma(),
 ): Promise<response<number | undefined>> => {
   try {
-    const document = await prisma().document.findFirst({
+    const document = await db.document.findFirst({
       where: { series: serialNumber, companyId: companyId },
       orderBy: { number: "desc" },
     });
@@ -229,6 +240,7 @@ export const getBillingCredentialsFor = async (
 
 const buildDocumentQuery = ({
   companyId,
+  q,
   correlative,
   startDate,
   endDate,
@@ -237,6 +249,9 @@ const buildDocumentQuery = ({
   invoice,
   receipt,
   orderId,
+  sellerId,
+  sellerMode,
+  orderStatus,
 }: Omit<SearchParams, "pageSize" | "pageNumber">) => {
   const documentTypes: { documentType: PrismaDocumentType }[] = [];
 
@@ -265,19 +280,42 @@ const buildDocumentQuery = ({
   if (startDate) dateFilter.gte = startDate;
   if (endDate) dateFilter.lte = endDate;
 
+  const orderFilter: Prisma.OrderWhereInput = {};
+  if (sellerMode === "specific" && sellerId) {
+    orderFilter.sellerId = sellerId;
+  }
+
+  if (sellerMode === "unassigned") {
+    orderFilter.sellerId = null;
+  }
+
+  Object.assign(orderFilter, salesOrderStatusFilter(orderStatus));
+
   return {
     companyId,
+    ...(q && {
+      customer: {
+        is: {
+          OR: [
+            { legalName: { contains: q, mode: "insensitive" as const } },
+            { documentNumber: { contains: q, mode: "insensitive" as const } },
+          ],
+        },
+      },
+    }),
     ...(correlative && { number: parseInt(correlative.number) }),
     ...(correlative && { series: correlative.series }),
     ...((startDate || endDate) && { dateOfIssue: dateFilter }),
     ...(customerId && { customerId }),
     ...((ticket || invoice || receipt) && { OR: documentTypes }),
     ...(orderQuery && { orderId: orderQuery }),
+    ...(Object.keys(orderFilter).length > 0 && { order: orderFilter }),
   };
 };
 
 export const getTotal = async ({
   companyId,
+  q,
   correlative,
   startDate,
   endDate,
@@ -285,6 +323,9 @@ export const getTotal = async ({
   ticket,
   invoice,
   receipt,
+  sellerId,
+  sellerMode,
+  orderStatus,
 }: Omit<SearchParams, "pageSize" | "pageNumber">): Promise<
   response<number>
 > => {
@@ -292,6 +333,7 @@ export const getTotal = async ({
     const total = await prisma().document.count({
       where: buildDocumentQuery({
         companyId,
+        q,
         correlative,
         startDate,
         endDate,
@@ -299,6 +341,9 @@ export const getTotal = async ({
         ticket,
         invoice,
         receipt,
+        sellerId,
+        sellerMode,
+        orderStatus,
       }),
     });
 
@@ -310,6 +355,7 @@ export const getTotal = async ({
 
 export const getMany = async ({
   companyId,
+  q,
   correlative,
   startDate,
   endDate,
@@ -320,7 +366,10 @@ export const getMany = async ({
   invoice,
   receipt,
   orderId,
-}: SearchParams): Promise<response<(Document & { customer?: Customer })[]>> => {
+  sellerId,
+  sellerMode,
+  orderStatus,
+}: SearchParams): Promise<response<SalesReportDocument[]>> => {
   log.info("get_many_documents", {
     startDate,
     endDate,
@@ -330,6 +379,7 @@ export const getMany = async ({
   const prismaDocuments = await prisma().document.findMany({
     where: buildDocumentQuery({
       companyId,
+      q,
       correlative,
       startDate,
       endDate,
@@ -338,10 +388,26 @@ export const getMany = async ({
       invoice,
       receipt,
       orderId,
+      sellerId,
+      sellerMode,
+      orderStatus,
     }),
     skip: pageNumber && pageSize && (pageNumber - 1) * pageSize,
     take: pageSize,
     orderBy: { dateOfIssue: "desc" },
+    include: {
+      order: {
+        select: {
+          status: true,
+          paymentStatus: true,
+          orderType: true,
+          createdAt: true,
+          externalRef: true,
+          paidAt: true,
+          payments: { where: currentPaymentWhere },
+        },
+      },
+    },
   });
 
   const customerIds = prismaDocuments
@@ -361,24 +427,36 @@ export const getMany = async ({
   });
 
   const documents = prismaDocuments.map(
-    (prismaDocument): Document & { customer?: Customer } => {
+    (prismaDocument): SalesReportDocument => {
       const customerId = prismaDocument.customerId || undefined;
       const document: Document & { customer?: Customer } = {
         ...prismaDocumentToDocument(prismaDocument),
+        payments: prismaDocument.order.payments.map(mapPrismaPaymentToPayment),
       };
 
       if (customerId) {
         document.customer = customersMap[customerId];
       }
 
-      return document;
+      return {
+        ...document,
+        orderStatus: prismaDocument.order.status.toLowerCase() as Status,
+        orderCreatedAt: prismaDocument.order.createdAt,
+        orderExternalRef: prismaDocument.order.externalRef,
+        orderPaidAt: prismaDocument.order.paidAt,
+        orderType: prismaDocument.order.orderType,
+        paymentStatus:
+          prismaDocument.order.paymentStatus.toLowerCase() as PaymentStatus,
+      };
     },
   );
 
   return { success: true, data: documents };
 };
 
-export const update = async (document: Document): Promise<response<Document>> => {
+export const update = async (
+  document: Document,
+): Promise<response<Document>> => {
   try {
     const updatedDocument = await prisma().document.update({
       where: { id: document.id },
@@ -393,10 +471,12 @@ export const update = async (document: Document): Promise<response<Document>> =>
         series: document.series,
         number: parseInt(document.number),
         status: STATUS_TO_PRISMA_MAPPER[document.status],
-        cancellationReason: document.status === "cancelled" ? document.cancellationReason : "",
+        cancellationReason:
+          document.status === "cancelled" ? document.cancellationReason : "",
         dateOfIssue: document.dateOfIssue,
         qr: document.documentType == "ticket" ? undefined : document.qr,
         hash: document.documentType == "ticket" ? undefined : document.hash,
+        xml: document.documentType == "ticket" ? undefined : document.xml,
       },
     });
 
@@ -409,7 +489,7 @@ export const update = async (document: Document): Promise<response<Document>> =>
     });
     return { success: false, message: e.message };
   }
-}
+};
 
 export const updateDocument = async (
   documentId: string,
@@ -419,7 +499,7 @@ export const updateDocument = async (
     issuedAt?: Date;
     qr?: string;
     hash?: string;
-  }
+  },
 ): Promise<response<Document>> => {
   try {
     const updatedDocument = await prisma().document.update({
@@ -442,12 +522,14 @@ export const updateDocument = async (
     });
     return { success: false, message: e.message };
   }
-}
+};
 
-export const findDocumentById = async (documentId: string): Promise<response<Document>> => {
+export const findDocumentById = async (
+  documentId: string,
+): Promise<response<Document>> => {
   try {
-    const document = await prisma().document.findUnique({ 
-      where: { id: documentId } 
+    const document = await prisma().document.findUnique({
+      where: { id: documentId },
     });
 
     if (!document) {
@@ -462,4 +544,4 @@ export const findDocumentById = async (documentId: string): Promise<response<Doc
     });
     return { success: false, message: e.message };
   }
-}
+};

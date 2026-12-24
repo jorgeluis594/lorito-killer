@@ -1,6 +1,5 @@
-import { Order, OrderItem, OrderWithBusinessCustomer } from "@/order/types";
-import { response } from "@/lib/types";
-import { format, parse } from "date-fns";
+import { Order, OrderWithBusinessCustomer } from "@/order/types";
+import { ErrorResponse, successResponse, response } from "@/lib/types";
 import {
   Invoice,
   Receipt,
@@ -8,26 +7,69 @@ import {
   Document,
   RegisteredTicket,
   RegisteredInvoince,
-  RegisteredReceipt
+  RegisteredReceipt,
 } from "@/document/types";
 import {
-  FactproDocument, FactproDocumentConsult,
+  FactproCancelResponse,
+  FactproDocument,
   FactproDocumentItem,
   FactproResponse,
 } from "@/document/factpro/types";
 import { log } from "@/lib/log";
-import { BusinessCustomer, Customer, NaturalCustomer } from "@/customer/types";
+import {
+  BusinessCustomer,
+  CARNET_EXTRANJERIA,
+  Customer,
+  NaturalCustomer,
+} from "@/customer/types";
 import { isBusinessCustomer } from "@/customer/utils";
 import {
   DocumentGateway,
   DocumentMetadata,
 } from "@/document/use_cases/create-document";
 import { formatInTimeZone } from "date-fns-tz";
-import {div, errorResponse} from "@/lib/utils";
-import {findDocument, update as updateDocument} from "@/document/db_repository";
-import {isInvoice, isReceipt} from "@/document/utils";
+import { div, errorResponse } from "@/lib/utils";
+import { update as updateDocument } from "@/document/db_repository";
+import { isInvoice, isReceipt } from "@/document/utils";
+import {
+  buildDocumentLines,
+  documentItemText,
+  truncateDocumentItemText,
+  type DocumentLine,
+} from "@/document/document-lines";
 
 const url = process.env.FACTPRO_URL;
+
+const factproEndpoint = (path: "documentos" | "anular") => {
+  if (!url) return `/${path}`;
+  return `${url.replace(/\/$/, "")}/${path}`;
+};
+
+const FACTPRO_DOCUMENT_ERROR = "Error al crear el documento en FactPro";
+
+type FactproDocumentErrorResponse = ErrorResponse & {
+  rawResponseBody?: string;
+  responseStatus?: number;
+  responseContentType?: string | null;
+};
+
+type FactproDocumentResponse =
+  | successResponse<FactproResponse>
+  | FactproDocumentErrorResponse;
+
+const factproDocumentErrorResponse = (
+  message: string,
+  res: Response,
+  responseBody: string,
+): FactproDocumentErrorResponse => ({
+  success: false,
+  message,
+  rawResponseBody: responseBody,
+  responseStatus: res.status,
+  responseContentType: res.headers.get("content-type"),
+});
+
+const GENERIC_CUSTOMER_DOCUMENT_NUMBER = "11111111";
 
 function clientParamsBuilder(
   customer: Customer | undefined,
@@ -35,7 +77,7 @@ function clientParamsBuilder(
   if (!customer) {
     return {
       cliente_tipo_documento: "1",
-      cliente_numero_documento: "11111111",
+      cliente_numero_documento: GENERIC_CUSTOMER_DOCUMENT_NUMBER,
       cliente_denominacion: "Clientes Varios",
       codigo_pais: "PE",
       ubigeo: "",
@@ -58,9 +100,15 @@ function clientParamsBuilder(
     };
   }
 
+  const clienteTipoDocumento =
+    customer.documentType === CARNET_EXTRANJERIA ? "4" : "1";
+
   return {
-    cliente_tipo_documento: "1",
-    cliente_numero_documento: customer.documentNumber || "00000000",
+    cliente_tipo_documento: clienteTipoDocumento,
+    // Un cliente sin documento (solo nombre) viaja con el documento del
+    // cliente general y su propio nombre.
+    cliente_numero_documento:
+      customer.documentNumber || GENERIC_CUSTOMER_DOCUMENT_NUMBER,
     cliente_denominacion: customer.fullName,
     codigo_pais: "PE",
     ubigeo: customer.geoCode || "",
@@ -74,10 +122,11 @@ const sendDocument = async (
   body: FactproDocument,
   orderId: string,
   token: string,
-): Promise<response<FactproResponse>> => {
+): Promise<FactproDocumentResponse> => {
   const startDate = new Date();
+  const endpoint = factproEndpoint("documentos");
   log.info("sending_factpro_document", { orderId, document: body });
-  const res = await fetch(`${url!}/documentos`, {
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -86,9 +135,29 @@ const sendDocument = async (
     body: JSON.stringify(body),
   });
 
-  const resJson = await res.json();
+  const responseBody = await res.text();
 
-  if (res.status === 200 && resJson.success) {
+  let resJson: FactproResponse;
+  try {
+    resJson = JSON.parse(responseBody) as FactproResponse;
+  } catch {
+    log.error("factpro_document_processed", {
+      status: "error",
+      document: body,
+      orderId,
+      time: new Date().getTime() - startDate.getTime(),
+      response_body: responseBody,
+      error: "format_error",
+    });
+
+    return factproDocumentErrorResponse(
+      "FactPro devolvió una respuesta no JSON",
+      res,
+      responseBody,
+    );
+  }
+
+  if (res.ok && resJson.success) {
     log.info("factpro_document_processed", {
       status: "success",
       document: body,
@@ -101,50 +170,74 @@ const sendDocument = async (
     };
   }
 
+  const errorMessage =
+    (resJson.success ? undefined : resJson.message) || FACTPRO_DOCUMENT_ERROR;
+
   log.error("factpro_document_processed", {
     status: "error",
     document: body,
     orderId,
     time: new Date().getTime() - startDate.getTime(),
+    response_body: responseBody,
+    error: errorMessage,
     factpro_response: resJson,
   });
-  return {
-    success: false,
-    message: resJson.message || "Error al crear el documento en FactPro",
-  };
+  return factproDocumentErrorResponse(errorMessage, res, responseBody);
 };
 
-const orderItemToDocumentItem = (orderItem: OrderItem): FactproDocumentItem => {
+const lineToDocumentItem = (line: DocumentLine): FactproDocumentItem => {
   const item: FactproDocumentItem = {
-    unidad: "NIU",
-    codigo: orderItem.productSku || "",
-    descripcion: orderItem.productName,
-    cantidad: orderItem.quantity,
-    valor_unitario: orderItem.productPrice,
-    precio_unitario: orderItem.productPrice,
+    unidad: line.unit,
+    codigo: line.sku || "",
+    descripcion: truncateDocumentItemText(documentItemText(line)),
+    cantidad: line.quantity,
+    valor_unitario: line.unitPrice,
+    precio_unitario: line.unitPrice,
     codigo_producto_sunat: "",
     codigo_producto_gsl: "",
     tipo_tax: "20", // Exonerado - Operación Onerosa
-    total_base_tax: orderItem.total,
-    porcentaje_tax: 0, // All products are exonerated in Pucallpa
+    total_base_tax: line.total,
+    porcentaje_tax: 0,
     total_tax: 0,
-    total: orderItem.total,
+    total: line.total,
   };
 
-  if (orderItem.discountAmount) {
+  if (line.discountAmount) {
     item.descuentos = {
       codigo: "00",
       descripcion: "Descuento",
-      porcentaje: parseFloat(
-        div(orderItem.discountAmount)(orderItem.netTotal).toFixed(4),
-      ),
-      monto: orderItem.discountAmount,
-      base: orderItem.netTotal,
+      porcentaje: line.netTotal
+        ? parseFloat(div(line.discountAmount)(line.netTotal).toFixed(4))
+        : 0,
+      monto: line.discountAmount,
+      base: line.netTotal,
     };
   }
 
   return item;
 };
+
+const orderTotals = (order: Order) => ({
+  netTotal: order.netTotal,
+  totalTax: 0,
+  total: order.total,
+  discountAmount: order.discount ? order.discountAmount : 0,
+});
+
+const globalDiscountParams = (
+  order: Order,
+): FactproDocument["totales"]["descuentos"] =>
+  order.discount
+    ? {
+        codigo: "02",
+        descripcion: "Descuento general",
+        porcentaje: order.netTotal
+          ? div(order.discountAmount)(order.netTotal)
+          : 0,
+        monto: order.discountAmount,
+        base: order.netTotal,
+      }
+    : undefined;
 
 // Api documentation https://docs.factpro.la/
 export default function gateway({
@@ -162,7 +255,7 @@ export default function gateway({
   ) => Promise<response<NaturalCustomer>>;
   cancelDocument: (
     document: Document,
-    cancellationReason: string
+    cancellationReason: string,
   ) => Promise<response<Document>>;
 } {
   const createInvoice = async (
@@ -173,11 +266,12 @@ export default function gateway({
       return { success: false, message: "Billing token not found" };
     }
 
+    const totals = orderTotals(order);
     const body: FactproDocument = {
       tipo_documento: "01",
       serie: documentMetadata.serialNumber,
       numero: documentMetadata.documentNumber.toString(),
-      tipo_operacion: "0101", // By default
+      tipo_operacion: "0101",
       fecha_de_emision: formatInTimeZone(
         order.createdAt,
         "America/Lima",
@@ -186,7 +280,7 @@ export default function gateway({
       hora_de_emision: formatInTimeZone(
         order.createdAt,
         "America/Lima",
-        "hh:mm:ss",
+        "HH:mm:ss",
       ),
       moneda: "PEN",
       enviar_automaticamente_al_cliente: false,
@@ -202,17 +296,9 @@ export default function gateway({
         total_exportacion: 0,
         total_inafectas: 0,
         total_gratuitas: 0,
-        descuentos: order.discount && {
-          codigo: "02",
-          descripcion: "Descuento general",
-          porcentaje: div(order.discountAmount)(order.netTotal),
-          monto: order.discountAmount,
-          base: order.netTotal,
-        },
+        descuentos: globalDiscountParams(order),
       },
-      items: order.orderItems.map((orderItem) =>
-        orderItemToDocumentItem(orderItem),
-      ),
+      items: buildDocumentLines(order).map(lineToDocumentItem),
       acciones: {
         formato_pdf: "a4",
       },
@@ -220,7 +306,7 @@ export default function gateway({
         descripcion: "Contado",
         tipo: "0",
       },
-      metodo_de_pago: "Efectivo", // agregar metodo de pago
+      metodo_de_pago: "Efectivo",
       canal_de_venta: "",
       orden_de_compra: "",
       almacen: "",
@@ -233,7 +319,7 @@ export default function gateway({
     if (!response.data.success)
       return {
         success: false,
-        message: response.data.message || "Error al crear el documento en FactPro",
+        message: response.data.message || FACTPRO_DOCUMENT_ERROR,
       };
 
     return {
@@ -243,10 +329,10 @@ export default function gateway({
         orderId: order.id!,
         companyId: order.companyId,
         customerId: order.customer.id!,
-        netTotal: body.totales.total_exoneradas,
-        taxTotal: body.totales.total_tax,
-        discountAmount: body.totales.descuentos?.monto || 0,
-        total: body.totales.total_venta,
+        netTotal: totals.netTotal,
+        taxTotal: totals.totalTax,
+        discountAmount: totals.discountAmount,
+        total: totals.total,
         documentType: "invoice",
         series: body.serie,
         number: body.numero,
@@ -267,11 +353,12 @@ export default function gateway({
       return { success: false, message: "Billing token not found" };
     }
 
+    const totals = orderTotals(order);
     const body: FactproDocument = {
       tipo_documento: "03",
       serie: documentMetadata.serialNumber,
       numero: documentMetadata.documentNumber.toString(),
-      tipo_operacion: "0101", // By default
+      tipo_operacion: "0101",
       fecha_de_emision: formatInTimeZone(
         order.createdAt,
         "America/Lima",
@@ -280,7 +367,7 @@ export default function gateway({
       hora_de_emision: formatInTimeZone(
         order.createdAt,
         "America/Lima",
-        "hh:mm:ss",
+        "HH:mm:ss",
       ),
       moneda: "PEN",
       enviar_automaticamente_al_cliente: false,
@@ -296,17 +383,9 @@ export default function gateway({
         total_exportacion: 0,
         total_inafectas: 0,
         total_gratuitas: 0,
-        descuentos: order.discount && {
-          codigo: "02",
-          descripcion: "Descuento general",
-          porcentaje: div(order.discountAmount)(order.netTotal),
-          monto: order.discountAmount,
-          base: order.netTotal,
-        },
+        descuentos: globalDiscountParams(order),
       },
-      items: order.orderItems.map((orderItem) =>
-        orderItemToDocumentItem(orderItem),
-      ),
+      items: buildDocumentLines(order).map(lineToDocumentItem),
       acciones: {
         formato_pdf: "a4",
       },
@@ -314,7 +393,7 @@ export default function gateway({
         descripcion: "Contado",
         tipo: "0",
       },
-      metodo_de_pago: "Efectivo", // agregar metodo de pago
+      metodo_de_pago: "Efectivo",
       canal_de_venta: "",
       orden_de_compra: "",
       almacen: "",
@@ -327,7 +406,7 @@ export default function gateway({
     if (!response.data.success)
       return {
         success: false,
-        message: response.data.message || "Error al crear el documento en FactPro",
+        message: response.data.message || FACTPRO_DOCUMENT_ERROR,
       };
 
     return {
@@ -337,10 +416,10 @@ export default function gateway({
         orderId: order.id!,
         companyId: order.companyId,
         customerId: order.customer?.id!,
-        netTotal: body.totales.total_exoneradas,
-        taxTotal: body.totales.total_tax,
-        discountAmount: body.totales.descuentos?.monto || 0,
-        total: body.totales.total_venta,
+        netTotal: totals.netTotal,
+        taxTotal: totals.totalTax,
+        discountAmount: totals.discountAmount,
+        total: totals.total,
         documentType: "receipt",
         series: body.serie,
         number: body.numero,
@@ -479,29 +558,41 @@ export default function gateway({
     };
   };
 
-  const cancelTicket = async (document: Ticket, cancellationReason: string): Promise<response<Document>> => {
-    const updatedDocument = await updateDocument({...document,cancellationReason: cancellationReason, status: 'cancelled'})
-    if(!updatedDocument.success){
-      log.error("update_document_failed",{document, updatedDocument})
-      return errorResponse('Update document failed')
+  const cancelTicket = async (
+    document: Ticket,
+    cancellationReason: string,
+  ): Promise<response<Document>> => {
+    const updatedDocument = await updateDocument({
+      ...document,
+      cancellationReason: cancellationReason,
+      status: "cancelled",
+    });
+    if (!updatedDocument.success) {
+      log.error("update_document_failed", { document, updatedDocument });
+      return errorResponse("Update document failed");
     }
 
-    return {success: true, data: updatedDocument.data}
-  }
+    return { success: true, data: updatedDocument.data };
+  };
 
-  const cancelBillingDocument = async (document: Invoice | Receipt, cancellationReason: string): Promise<response<Document>> => {
-    if (document.status != 'registered') {
-      throw new Error('Invalid document, only registered documents are supported')
+  const cancelBillingDocument = async (
+    document: Invoice | Receipt,
+    cancellationReason: string,
+  ): Promise<response<Document>> => {
+    if (document.status != "registered") {
+      throw new Error(
+        "Invalid document, only registered documents are supported",
+      );
     }
 
     const body = {
-      tipo_documento: isInvoice(document) ? "01" : '03',
+      tipo_documento: isInvoice(document) ? "01" : "03",
       serie: document.series,
       numero: document.number,
       motivo: cancellationReason,
     };
 
-    const res = await fetch(`${url!}/anular`, {
+    const res = await fetch(factproEndpoint("anular"), {
       method: "POST",
       headers: {
         Authorization: `Bearer ${billingToken}`,
@@ -510,21 +601,50 @@ export default function gateway({
       body: JSON.stringify(body),
     });
 
-    const result = await res.json();
-    if (!result.success) {
-      log.error('cancel_factpro_document_failed', { document, result });
-      return errorResponse(result.message);
+    const responseBody = await res.text();
+    let result: FactproCancelResponse;
+    try {
+      result = JSON.parse(responseBody) as FactproCancelResponse;
+    } catch {
+      log.error("cancel_factpro_document_failed", {
+        document,
+        response_body: responseBody,
+        error: "format_error",
+      });
+      return errorResponse("FactPro devolvió una respuesta no JSON");
     }
 
-    log.info('cancel_factpro_document_succeeded', { document, result });
-    return { success: true, data: { ...document, status: 'cancelled', cancellationReason: cancellationReason } };
+    if (!res.ok || !result.success) {
+      log.error("cancel_factpro_document_failed", {
+        document,
+        response_body: responseBody,
+        result,
+      });
+      return errorResponse(
+        result.message || "Error al anular el documento en FactPro",
+      );
+    }
+
+    log.info("cancel_factpro_document_succeeded", { document, result });
+    return {
+      success: true,
+      data: {
+        ...document,
+        status: "cancelled",
+        cancellationReason: cancellationReason,
+      },
+    };
   };
 
-  const cancelDocument = async (document: Document, cancellationReason: string): Promise<response<Document>> => {
-    if (isReceipt(document) || isInvoice(document)) return cancelBillingDocument(document, cancellationReason)
+  const cancelDocument = async (
+    document: Document,
+    cancellationReason: string,
+  ): Promise<response<Document>> => {
+    if (isReceipt(document) || isInvoice(document))
+      return cancelBillingDocument(document, cancellationReason);
 
-    return cancelTicket(document, cancellationReason)
-  }
+    return cancelTicket(document, cancellationReason);
+  };
 
   return {
     createInvoice,

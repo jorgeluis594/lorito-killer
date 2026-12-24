@@ -12,27 +12,84 @@ import { response } from "@/lib/types";
 import { CashShift } from "@/cash-shift/types";
 import { Customer } from "@/customer/types";
 import { DocumentType } from "@/document/types";
+import type { MergeResult } from "@/modifier/use-cases/merge-sale-line";
+import type { CatalogPricedLine } from "@/modifier/use-cases/price-catalog-line";
+import type { ErrorResponse } from "@/lib/types";
+
+/** Línea del carrito con la huella y la nota que usa `mergeSaleLine`. */
+export type CartLine = OrderItem & {
+  modifiersKey: string;
+  notes: string | null;
+};
+
+export type AddOrderItemOptions = {
+  /** Posición de la línea que se edita (**Actualizar línea**). */
+  editingIndex?: number | null;
+  isDish?: boolean;
+  /** `grid` es el botón de la grilla: no cambia la nota existente. */
+  source?: "selector" | "grid";
+};
+
+/** Marca de una línea tras una respuesta del servidor. */
+export type LineMark =
+  /** `LineRejected`: la línea no se pudo valorar; el resto queda intacto. */
+  | { kind: "rejected"; message: string }
+  /** `PriceChanged`: el servidor dio otro precio unitario. */
+  | { kind: "repriced" };
+
+/** Lo que el selector (o «Siempre incluido») aporta a una línea del carrito. */
+export type SaleLineInput = Pick<
+  CatalogPricedLine,
+  "basePrice" | "productPrice" | "modifiersKey" | "modifiers"
+> & { notes?: string | null };
 
 export type OrderFormStore = {
   order: Order;
   paymentMode: "card" | "wallet" | "cash" | "none" | "combine";
+  /** Marcas por `OrderItem.id`; se limpian al editar o quitar la línea. */
+  lineMarks: Record<string, LineMark>;
+  /** Aviso de `PriceChanged` con el total nuevo y el anterior. */
+  priceNotice: string | null;
 };
 
 export type Actions = {
-  addProduct: (product: Product, stock?: number) => void;
+  /** Agrega un producto; con `line` lleva lo elegido en el selector. */
+  addProduct: (
+    product: Product,
+    stock?: number,
+    line?: SaleLineInput,
+  ) => MergeResult<CartLine>;
+  /** Cambia lo elegido de una línea (**Actualizar línea**). */
+  updateOrderItemOptions: (
+    orderItemId: string,
+    line: SaleLineInput,
+    quantity: number,
+    options?: { isDish?: boolean },
+  ) => MergeResult<CartLine> | null;
+  /** Marca la línea que el servidor rechazó (`LineRejected`). */
+  markLineRejected: (lineIndex: number, message: string) => void;
+  /** Aplica el precio nuevo de `PriceChanged` sin tocar los pagos escritos. */
+  applyPriceChanged: (
+    failure: Pick<ErrorResponse, "repriced" | "message">,
+  ) => void;
+  dismissPriceNotice: () => void;
   setDocumentType: (documentType: DocumentType) => void;
   setDiscount: (discount?: Discount) => void;
   setCustomer: (customer: Customer) => void;
   removeCustomer: () => void;
   getOrderItemByProduct: (productId: string) => OrderItem | undefined;
   removeOrderItem: (orderItemId: string) => void;
-  addOrderItem: (orderItem: OrderItem) => void;
+  addOrderItem: (
+    orderItem: OrderItem,
+    options?: AddOrderItemOptions,
+  ) => MergeResult<CartLine>;
   updateOrderItem: (orderItem: OrderItem) => void;
   reset: () => void;
   increaseQuantity: (productId: string) => void;
   decreaseQuantity: (productId: string) => void;
   setPaymentMode: (mode: OrderFormStore["paymentMode"]) => void;
   addPayment: (payment: Payment) => response<Payment>;
+  setPayments: (payments: Payment[]) => void;
   getPaidAmount: () => number;
   removePayment: (paymentMethod: PaymentMethod) => void;
   removeAllPayments: () => void;
@@ -71,12 +128,16 @@ const defaultInitState: OrderFormStore = {
     customer: undefined,
   },
   paymentMode: "none",
+  lineMarks: {},
+  priceNotice: null,
 };
 
 export const initOrderFormStore = (): OrderFormStore => {
   return {
     ...defaultInitState,
     order: { ...defaultInitState.order, orderItems: [] },
+    lineMarks: {},
+    priceNotice: null,
   };
 };
 

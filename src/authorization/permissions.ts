@@ -6,7 +6,7 @@ export const permissions = {
     products: ["create", "read", "update", "delete", "export"],
     categories: ["create", "read", "update", "delete"],
     orders: ["create", "read", "update", "delete"],
-    payments: ["create", "read"],
+    payments: ["create", "read", "update"],
     cash_shifts: ["create", "read", "update"],
     tables: ["create", "read", "update", "delete"],
     kitchen: ["read", "update"],
@@ -18,12 +18,24 @@ export const permissions = {
   },
 
   CASHIER: {
+    products: ["create", "read", "update", "delete", "export"],
+    categories: ["create", "read", "update", "delete"],
+    orders: ["create", "read", "update", "delete"],
+    payments: ["create", "read", "update"],
+    cash_shifts: ["create", "read", "update"],
+    tables: ["read", "update"],
+    customers: ["create", "read", "update"],
+    stock: ["create", "read", "update"],
+    delivery: ["create", "read", "update"],
+  },
+
+  SELLER: {
     products: ["read"],
     categories: ["read"],
     orders: ["create", "read", "update", "delete"],
     payments: ["create", "read"],
     cash_shifts: ["create", "read", "update"],
-    tables: ["read"],
+    tables: ["read", "update"],
     customers: ["create", "read", "update"],
     delivery: ["create", "read", "update"],
   },
@@ -36,10 +48,10 @@ export const permissions = {
   },
 
   KITCHEN: {
-    kitchen: ["read", "update"],
+    tables: ["read"],
   },
 
   BARTENDER: {
-    kitchen: ["read", "update"],
+    tables: ["read"],
   },
 } as const satisfies PermissionMap;

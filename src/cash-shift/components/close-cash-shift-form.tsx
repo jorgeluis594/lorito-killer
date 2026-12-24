@@ -19,12 +19,17 @@ import {
 } from "@/shared/components/ui/form";
 import { Input, MoneyInput } from "@/shared/components/ui/input";
 import * as z from "zod";
-import { FaCashRegister } from "react-icons/fa";
+import { CircleDollarSign } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { closeCashShift } from "@/cash-shift/components/actions";
+import {
+  closeCashShift,
+  getUnpaidFulfillmentOrders,
+} from "@/cash-shift/components/actions";
+import type { UnpaidFulfillmentOrder } from "@/delivery/db_repository";
 import { useToast } from "@/shared/components/ui/use-toast";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useCashShift } from "@/cash-shift/components/cash-shift-provider";
 import { useRouter } from "next/navigation";
 import { formatPrice } from "@/lib/utils";
@@ -49,6 +54,38 @@ export default function CloseCashShiftForm({
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const router = useRouter();
+  const [unpaidOrders, setUnpaidOrders] = useState<UnpaidFulfillmentOrder[]>(
+    [],
+  );
+
+  const [checkingUnpaid, setCheckingUnpaid] = useState(false);
+
+  // El aviso no bloquea el cierre: si la consulta falla, se cierra igual.
+  useEffect(() => {
+    if (!open) return;
+    let ignore = false;
+    getUnpaidFulfillmentOrders()
+      .then((result) => {
+        if (!ignore) setUnpaidOrders(result.success ? result.data : []);
+      })
+      .catch(() => {
+        if (!ignore) setUnpaidOrders([]);
+      })
+      .finally(() => {
+        if (!ignore) setCheckingUnpaid(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [open]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      setUnpaidOrders([]);
+      setCheckingUnpaid(true);
+    }
+    setOpen(next);
+  };
 
   const form = useForm<CashShiftFormValues>({
     resolver: zodResolver(CashShiftFormSchema),
@@ -56,7 +93,7 @@ export default function CloseCashShiftForm({
   });
 
   const closeCashShiftUi = async (amount: number) => {
-    const response = await closeCashShift(cashShift!, amount);
+    const response = await closeCashShift(cashShift!.id, amount);
 
     if (!response.success) {
       toast({
@@ -101,10 +138,11 @@ export default function CloseCashShiftForm({
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button variant="outline" className="text-xs md:text-sm">
-          <FaCashRegister className="w-4 h-4 mr-2" /> Cerrar caja
+        <Button>
+          <CircleDollarSign aria-hidden="true" data-icon="inline-start" />
+          Cerrar caja
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-[425px]">
@@ -133,6 +171,56 @@ export default function CloseCashShiftForm({
                 )}
               />
             </div>
+            {checkingUnpaid && (
+              <p role="status" className="mb-4 text-sm text-muted-foreground">
+                Revisando pedidos sin cobrar…
+              </p>
+            )}
+            {unpaidOrders.length > 0 && (
+              <section
+                role="status"
+                aria-label="Pedidos sin cobrar"
+                className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+              >
+                <p className="font-medium">
+                  Hay {unpaidOrders.length}{" "}
+                  {unpaidOrders.length === 1
+                    ? "pedido sin cobrar"
+                    : "pedidos sin cobrar"}
+                </p>
+                <p className="mt-1">
+                  Puedes cerrar la caja igual. Quedarán pendientes y se cobrarán
+                  en la caja que esté abierta al cobrar.
+                </p>
+                <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                  {unpaidOrders.map((order) => (
+                    <li
+                      key={order.orderId}
+                      className="flex items-start justify-between gap-2"
+                    >
+                      <Link
+                        href={
+                          order.sessionId
+                            ? `/dashboard/tables/delivery/${order.sessionId}/order`
+                            : `/dashboard/orders/${order.orderId}`
+                        }
+                        target="_blank"
+                        className="min-w-0 break-words underline"
+                      >
+                        {order.orderLabel}
+                        <span className="text-amber-800">
+                          {" "}
+                          · {order.statusLabel}
+                        </span>
+                      </Link>
+                      <span className="shrink-0 font-medium">
+                        {formatPrice(order.total)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <DialogFooter>
               <Button size="sm">Cerrar</Button>
             </DialogFooter>

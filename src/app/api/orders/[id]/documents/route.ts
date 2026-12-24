@@ -4,6 +4,8 @@ import { find } from "@/order/db_repository";
 import { errorResponse } from "@/lib/utils";
 import { getCompany } from "@/company/db_repository";
 import { findBillingDocumentFor } from "@/document/db_repository";
+import { findCustomer } from "@/customer/db_repository";
+import { withDocumentCustomer } from "@/document/use_cases/with-document-customer";
 import QRCode from "qrcode";
 import { isBillableDocument } from "@/document/utils";
 import generateInvoicePdfStream from "@/document/generate-invoice-pdf-stream";
@@ -31,7 +33,7 @@ export async function GET(_req: Request, props: { params: Promise<{ id: string }
   const [companyResponse, orderResponse, documentResponse] = await Promise.all([
     getCompany(session.user.companyId),
     find(params.id, session.user.companyId),
-    findBillingDocumentFor(params.id),
+    findBillingDocumentFor(params.id, session.user.companyId),
   ]);
 
   if (!companyResponse.success) {
@@ -54,8 +56,14 @@ export async function GET(_req: Request, props: { params: Promise<{ id: string }
     ? await generateQRBase64(document.qr)
     : undefined;
 
-  const stream = await generateInvoicePdfStream(
+  // El comprobante lleva el cliente del documento si lo tiene.
+  const order = await withDocumentCustomer(
     orderResponse.data,
+    document,
+    findCustomer,
+  );
+  const stream = await generateInvoicePdfStream(
+    order,
     companyResponse.data,
     document,
     qr,

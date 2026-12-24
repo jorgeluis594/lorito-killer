@@ -8,7 +8,49 @@ export type successResponse<DataType = any> = {
 export type ErrorResponse = {
   success: false;
   message: string;
-  type?: "AuthError" | "CompanyInactive" | "AuthorizationError";
+  type?:
+    | "AuthError"
+    | "CompanyInactive"
+    | "AuthorizationError"
+    | "KitchenConfigurationRequired"
+    | "SessionChanged"
+    | "SessionClosed"
+    | "OrderLocked"
+    | "SessionHasProducts"
+    | "SessionInvalid"
+    | "SessionUnavailable"
+    | "RoundConflict"
+    | "CustomerNameConflict"
+    | "ManagedExternally"
+    | "LineRejected"
+    | "ModifierChanged"
+    | "ModifierUnavailable"
+    | "DuplicateModifierName"
+    | "PriceChanged";
+  lineIndex?: number;
+  modifierIds?: string[];
+  repriced?: RepricedLineInfo[];
+  total?: number;
+  previousTotal?: number;
+};
+
+/** Línea que `PriceChanged` devuelve con el precio y las copias vigentes. */
+export type RepricedLineInfo = {
+  lineIndex: number;
+  productPrice: number;
+  basePrice?: number;
+  modifiersKey?: string;
+  modifiers?: {
+    modifierId: string | null;
+    optionId: string | null;
+    modifierName: string;
+    optionName: string | null;
+    quantity: number;
+    cost: number;
+    modifierExternalRef: string | null;
+    optionExternalRef: string | null;
+    sortOrder: number;
+  }[];
 };
 
 export type response<DataType = any> =

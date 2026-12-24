@@ -1,5 +1,5 @@
 import { Customer } from "@/customer/types";
-import {Status} from "@/order/types";
+import { Payment, PaymentStatus, Status } from "@/order/types";
 
 export const INVOICE = "invoice";
 export type InvoiceType = typeof INVOICE;
@@ -10,14 +10,19 @@ export type TicketType = typeof TICKET;
 export type DocumentType = InvoiceType | ReceiptType | TicketType;
 
 // documentación como código
-export type DocumentStatus = "registered" | "cancelled" | "pending_cancellation";
+export type DocumentStatus =
+  | "registered"
+  | "cancelled"
+  | "pending_cancellation";
 
-export type StatusAttributes = {
-  status:  'registered' | 'pending_cancellation' // Omit<DocumentStatus, "cancelled">
-} | {
-  status: "cancelled",
-  cancellationReason: string,
-}
+export type StatusAttributes =
+  | {
+      status: "registered" | "pending_cancellation"; // Omit<DocumentStatus, "cancelled">
+    }
+  | {
+      status: "cancelled";
+      cancellationReason: string;
+    };
 
 type DocumentBase = {
   id: string;
@@ -31,6 +36,7 @@ type DocumentBase = {
   series: string;
   number: string;
   customer?: Customer;
+  payments?: Payment[];
   dateOfIssue: Date;
   issuedToTaxEntity?: boolean;
   issuedAt?: Date;
@@ -83,6 +89,7 @@ export type InferDocumentType<T extends keyof DocumentMapper> =
 
 export type SearchParams = {
   companyId: string;
+  q?: string;
   pageNumber?: number;
   pageSize?: number;
   correlative?: { number: string; series: string };
@@ -93,12 +100,27 @@ export type SearchParams = {
   receipt?: boolean;
   ticket?: boolean;
   orderId?: string | string[];
+  sellerId?: string;
+  sellerMode?: "all" | "specific" | "unassigned";
+  orderStatus?: "paid" | "cancelled" | "all";
+};
+
+export type SalesReportDocument = Document & {
+  customer?: Customer;
+  orderStatus: Status;
+  paymentStatus: PaymentStatus;
+  orderCreatedAt: Date;
+  /** Pedido de una integración: no se anula desde el ERP. */
+  orderExternalRef: string | null;
+  /** Fecha del pago que salda el pedido; solo la usan los pedidos con `externalRef`. */
+  orderPaidAt: Date | null;
+  orderType: "RETAIL" | "DINE_IN" | "TAKE_AWAY" | "DELIVERY";
 };
 
 export type Registered<T extends Document> = T & { status: "registered" };
 
-export type RegisteredTicket = Registered<Ticket>
+export type RegisteredTicket = Registered<Ticket>;
 
-export type RegisteredReceipt = Registered<Receipt>
+export type RegisteredReceipt = Registered<Receipt>;
 
-export type RegisteredInvoince = Registered<Invoice>
+export type RegisteredInvoince = Registered<Invoice>;

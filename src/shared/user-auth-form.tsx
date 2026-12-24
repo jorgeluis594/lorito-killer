@@ -1,5 +1,7 @@
 "use client";
 
+import { getDefaultRouteForRole } from "@/authorization/default-route";
+
 import { Button } from "@/shared/components/ui/button";
 import {
   Form,
@@ -15,7 +17,6 @@ import { createUser } from "@/user/actions";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { useRouter } from "next/navigation";
 import { signIn, getSession } from "next-auth/react";
 import * as z from "zod";
 // import GoogleSignInButton from "../github-auth-button";
@@ -41,15 +42,14 @@ export default function UserAuthForm({ action }: UserAuthFormProps) {
     resolver: zodResolver(formSchema),
     defaultValues,
   });
-  const router = useRouter();
-
   const onSubmit = async (data: UserFormValue) => {
     if (action === "signup") {
-      const createUserResponse = await createUser(
-        "TODO: This view is not beging used, do we need to remove this?",
-        data.email,
-        data.password,
-      );
+      // TODO: This view is not beging used, do we need to remove this?
+      const createUserResponse = await createUser({
+        name: data.email,
+        email: data.email,
+        password: data.password,
+      });
       if (!createUserResponse.success) {
         form.setError("email", {
           type: "manual",
@@ -79,17 +79,13 @@ export default function UserAuthForm({ action }: UserAuthFormProps) {
       }
 
       if (callbackUrl) {
-        window.location.href = callbackUrl;
+        window.location.assign(callbackUrl);
         return;
       }
 
       const session = await getSession();
       const role = (session?.user as any)?.role;
-      if (role === "CASHIER") {
-        window.location.href = "/dashboard/orders/new";
-      } else {
-        window.location.href = "/dashboard";
-      }
+      window.location.assign(getDefaultRouteForRole(role));
     }
   };
 
@@ -98,7 +94,7 @@ export default function UserAuthForm({ action }: UserAuthFormProps) {
       <Form {...form}>
         <form
           onSubmit={form.handleSubmit(onSubmit)}
-          className="space-y-2 w-full"
+          className="flex flex-col gap-4 w-full"
         >
           <FormField
             control={form.control}
